@@ -19,6 +19,7 @@ export const DEFAULTS = {
   ascii: { on: true, set: 'classic', charset: ' .:-=+*#%@', weight: 600, invert: false, edges: false, edgeTh: 0.2, knockout: false },
   color: { mode: 'source', auto: true, boost: 0.6, ink: '#f5f5f7', inkB: '#ff9f0a', exposure: 0, contrast: 1.1, saturation: 1.15, gamma: 1 },
   depth: { on: false, amount: 160, wave: 0, orbit: 0.7, tilt: 0.35, zoom: 0.82, gyro: true },
+  scan: { nav: 'orbit', shade: 'depth', point: 1, fog: 0.55, cut: 1, dollhouse: true, auto: true, gyro: true, up: 'auto' },
 };
 
 export const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -231,6 +232,26 @@ export const PANELS = [
       { type: 'note', text: 'Ziehen auf dem Bild dreht die Szene.' },
     ],
   },
+  {
+    id: 'scan', title: 'Raum', icon: 'scan', sub: 'LiDAR-Scan als 3D-ASCII', noToggle: true, mode: 'scan',
+    controls: [
+      { type: 'seg', path: 'scan.nav', options: [['orbit', 'Von außen'], ['look', 'Im Raum']] },
+      { type: 'note', id: 'scanNote' },
+      { type: 'section', label: 'Darstellung' },
+      { type: 'seg', path: 'scan.shade', options: [['depth', 'Tiefe'], ['color', 'Farbe'], ['light', 'Licht']] },
+      { type: 'slider', path: 'scan.point', label: 'Punktgröße', min: 0.3, max: 3, step: 0.05, fmt: num(2) },
+      { type: 'slider', path: 'scan.fog', label: 'Tiefenbereich', min: 0, max: 1, step: 0.01, fmt: pct },
+      { type: 'slider', path: 'scan.cut', label: 'Höhe kappen', min: 0.2, max: 1, step: 0.01, fmt: (v) => (v >= 0.999 ? 'aus' : pct(v)) },
+      { type: 'toggle', path: 'scan.dollhouse', label: 'Puppenhaus · Wände zur Kamera aus', show: (s) => s.scan.nav === 'orbit' },
+      { type: 'toggle', path: 'scan.auto', label: 'Langsam drehen', show: (s) => s.scan.nav === 'orbit' },
+      { type: 'toggle', path: 'scan.gyro', label: 'Mit iPhone-Bewegung steuern' },
+      { type: 'seg', path: 'scan.up', label: 'Oben ist', options: [['auto', 'Auto'], ['y', 'Y'], ['z', 'Z']] },
+      { type: 'button', action: 'scanImport', label: 'Scan importieren', icon: 'import' },
+      { type: 'button', action: 'scanDemo', label: 'Demo-Raum laden', icon: 'cube' },
+      { type: 'button', action: 'scanReset', label: 'Ansicht zurücksetzen', icon: 'refresh' },
+      { type: 'note', text: 'Safari erlaubt Webseiten keinen Zugriff auf den LiDAR-Sensor. Scanne deinen Raum daher mit einer LiDAR-App (z. B. <b>3D Scanner App</b>, <b>Scaniverse</b> oder <b>Polycam</b>), exportiere als <b>PLY</b>, <b>OBJ</b>, <b>GLB</b>, <b>LAS</b>, <b>XYZ</b> oder <b>STL</b> und importiere die Datei hier. Alles bleibt auf dem Gerät.' },
+    ],
+  },
 ];
 
 export function getPath(obj, path) {
@@ -250,17 +271,18 @@ export const store = {
 };
 
 const STORE = 'gl.state.v1';
-export function loadState() {
+/** Effect state; the room mode keeps its own look under a second key. */
+export function loadState(key = STORE, fallback = null) {
   try {
-    const saved = JSON.parse(store.get(STORE));
+    const saved = JSON.parse(store.get(key));
     if (saved) return deepMerge(DEFAULTS, saved);
   } catch { /* ignore */ }
-  return clone(DEFAULTS);
+  return fallback ? clone(fallback) : clone(DEFAULTS);
 }
-let saveTimer = 0;
-export function saveState(s) {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    store.set(STORE, JSON.stringify(s));
+const saveTimers = {};
+export function saveState(s, key = STORE) {
+  clearTimeout(saveTimers[key]);
+  saveTimers[key] = setTimeout(() => {
+    store.set(key, JSON.stringify(s));
   }, 250);
 }

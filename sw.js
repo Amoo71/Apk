@@ -1,10 +1,10 @@
 // Network-first service worker: works offline after the first visit,
 // but always prefers fresh files when online.
-const CACHE = 'glyph-v1';
+const CACHE = 'glyph-v2';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/main.js', 'js/renderer.js', 'js/gif.js', 'js/sources.js', 'js/state.js',
-  'js/analysis.js', 'js/person.js', 'js/ui.js',
+  'js/analysis.js', 'js/person.js', 'js/ui.js', 'js/scanio.js', 'js/scene.js',
   'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-512.png',
 ];
 

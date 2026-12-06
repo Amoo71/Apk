@@ -6,6 +6,8 @@ import {
 } from './state.js';
 import { dominantBorderColor, medianPlate, snapshotSmall } from './analysis.js';
 import { PersonSegmenter } from './person.js';
+import { loadScan, isScanFile, demoRoom } from './scanio.js';
+import { SceneRenderer, ScanCamera } from './scene.js';
 import { el, icon, toast, segmented, switchEl, Sheet, buildPanel } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -29,6 +31,8 @@ const app = {
   quality: store.get('gl.quality') || 'balanced',
   showFps: store.get('gl.fps') === '1',
   preset: store.get('gl.preset') ?? 'stack',
+  look: 'main', // effect look in use: 'main' (GIF + camera) or 'scan' (room)
+  looks: {},
   facing: 'user',
   picking: false,
   recorder: null,
@@ -36,6 +40,8 @@ const app = {
   levels: [0, 1],
   levelsTarget: [0, 1],
   query: store.get('gl.query') || '',
+  scanSrc: null,
+  orient: null,
 };
 
 let renderer;
@@ -47,6 +53,8 @@ try {
 }
 const segmenter = new PersonSegmenter();
 const sheet = new Sheet();
+let scene = null; // SceneRenderer, created on first use
+const scanCam = new ScanCamera();
 
 // ---------------------------------------------------------------- helpers
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -98,6 +106,56 @@ function imageSource(bmp, title) {
     kind: 'image', title, w: bmp.width, h: bmp.height, bitmap: bmp, dirty: true, masks: new Map(),
     auto: st.transparent > 0.5 ? { mode: 'none', why: 'transparent' } : { mode: 'color', color: st.color },
   };
+}
+
+function scanSource(scan) {
+  return { kind: 'scan', title: scan.title, w: 1, h: 1, scan, auto: { mode: 'none', why: 'transparent' }, masks: new Map() };
+}
+
+function ensureScene() {
+  if (!scene) scene = new SceneRenderer(renderer);
+  return scene;
+}
+
+function useScan(scan) {
+  const sc = ensureScene();
+  sc.setUp(app.s.scan.up);
+  sc.setScan(scan);
+  scanCam.reset();
+  app.scanSrc = scanSource(scan);
+  if (app.mode === 'scan') setSource(app.scanSrc);
+}
+
+const fmtN = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} Mio.` : n >= 1e3 ? `${Math.round(n / 1e3)} Tsd.` : String(n));
+const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function loadDemoRoom() {
+  showLoader(-1, 'Baue Demo-Raum …');
+  await nextFrame();
+  try {
+    useScan(demoRoom());
+  } catch (e) {
+    toast(e.message || 'Demo-Raum fehlgeschlagen');
+  } finally {
+    hideLoader();
+  }
+}
+
+async function loadScanFiles(files) {
+  if (!files.length) return;
+  if (app.mode !== 'scan') setMode('scan', { silent: true });
+  showLoader(-1, 'Lese Scan …');
+  await nextFrame();
+  try {
+    const scan = await loadScan(files);
+    useScan(scan);
+    toast(`${scan.title} · ${scan.tris ? `${fmtN(scan.tris)} Dreiecke` : `${fmtN(scan.count)} Punkte`}`, 2600);
+  } catch (e) {
+    toast(e.message || 'Scan nicht lesbar', 4200);
+    if (!app.scanSrc) loadDemoRoom();
+  } finally {
+    hideLoader();
+  }
 }
 
 function setSource(src) {
@@ -203,13 +261,19 @@ async function loadBytes(bytes, title, credit) {
     syncPlay();
     if (g.frames.length >= 300) toast('Lange GIF – auf 300 Frames gekürzt');
   } else {
-    const bmp = await createImageBitmap(new Blob([bytes]));
+    let bmp;
+    try {
+      bmp = await createImageBitmap(new Blob([bytes]));
+    } catch {
+      throw new Error('Datei ist kein lesbares Bild oder GIF');
+    }
     setSource(imageSource(bmp, title));
   }
 }
 
 async function loadFile(file) {
   if (!file) return;
+  if (isScanFile(file.name)) { loadScanFiles([file]); return; }
   const name = file.name.replace(/\.[^.]+$/, '') || 'Datei';
   if (file.type.startsWith('video/')) {
     if (app.mode !== 'gif') setMode('gif', { silent: true });
@@ -346,8 +410,49 @@ function capturePlate() {
 
 // ---------------------------------------------------------------- mode
 const modeSeg = $('modeSeg');
+function syncScanButton() {
+  if (app.mode !== 'scan') return;
+  const right = $('btnRight');
+  const inside = app.s.scan.nav === 'look';
+  right.replaceChildren(icon(inside ? 'orbit' : 'walk'), el('span', null, inside ? 'Außen' : 'Im Raum'));
+  right.setAttribute('aria-label', inside ? 'Raum von außen ansehen' : 'Im Raum umsehen');
+}
+
+function setScanNav(nav) {
+  app.s.scan.nav = nav;
+  scanCam.alpha0 = null;
+  if (app.s.scan.gyro) requestGyro();
+  syncScanButton();
+  onStateChange({ fromPreset: true });
+}
+
+const lookKeys = (look = app.look) => (look === 'scan'
+  ? { state: 'gl.state.scan.v1', preset: 'gl.preset.scan' }
+  : { state: 'gl.state.v1', preset: 'gl.preset' });
+
+/** Rooms get their own effect look (default: dense mono ASCII), GIF and camera share the other. */
+function switchLook(look) {
+  if (app.look === look) return;
+  app.looks[app.look] = { s: app.s, preset: app.preset };
+  let next = app.looks[look];
+  if (!next) {
+    const k = lookKeys(look);
+    const def = look === 'scan' ? PRESETS.find((p) => p.id === 'mono') : PRESETS[0];
+    next = { s: loadState(k.state, deepMerge(DEFAULTS, def.patch)), preset: store.get(k.preset) ?? def.id };
+  }
+  next.s.scan = app.s.scan; // room navigation settings are shared
+  app.s = next.s;
+  app.preset = next.preset;
+  app.look = look;
+  markPreset();
+  markDock();
+  card.classList.toggle('transparent', app.s.matte.on && app.s.matte.fill === 'transparent');
+}
+
 function setMode(mode, { silent = false } = {}) {
+  const prevMode = app.mode;
   app.mode = mode;
+  switchLook(mode === 'scan' ? 'scan' : 'main');
   app.live = mode === 'cam';
   const btns = modeSeg.querySelectorAll('button');
   btns.forEach((b, i) => {
@@ -362,17 +467,32 @@ function setMode(mode, { silent = false } = {}) {
     right.replaceChildren(icon('plate'), el('span', null, 'Hintergr.'));
     right.setAttribute('aria-label', 'Hintergrund aufnehmen');
     if (!silent) startCamera();
+  } else if (mode === 'scan') {
+    left.replaceChildren(icon('import'), el('span', null, 'Import'));
+    left.setAttribute('aria-label', 'LiDAR-Scan importieren');
+    syncScanButton();
+    stopCamera();
+    if (app.s.scan.gyro) requestGyro();
+    if (app.scanSrc) setSource(app.scanSrc);
+    else if (!silent) loadDemoRoom();
+    dock.scrollTo?.({ left: 0, behavior: 'smooth' });
+    if (!silent && !store.get('gl.scanSeen')) {
+      store.set('gl.scanSeen', '1');
+      setTimeout(() => toast('Demo-Raum · eigenen LiDAR-Scan über „Import“ laden', 3600), 700);
+    }
   } else {
     left.replaceChildren(icon('search'), el('span', null, 'Suchen'));
     left.setAttribute('aria-label', 'GIF suchen');
     right.replaceChildren(icon('photo'), el('span', null, 'Fotos'));
     right.setAttribute('aria-label', 'Aus Fotos laden');
     stopCamera();
-    if (app.src?.kind === 'camera' || !app.src) setSource(app.gifSrc || demoSource());
+    if (app.src?.kind === 'camera' || app.src?.kind === 'scan' || !app.src) setSource(app.gifSrc || demoSource());
   }
+  if (prevMode !== mode && current && PANELS.find((p) => p.id === current.id)?.mode) sheet.close();
+  markDock();
   refreshPanel();
 }
-modeSeg.querySelector('.seg-thumb').style.width = 'calc((100% - 6px) / 2)';
+modeSeg.querySelector('.seg-thumb').style.width = `calc((100% - 6px) / ${modeSeg.querySelectorAll('button').length})`;
 modeSeg.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.dataset.mode === app.mode) return;
@@ -386,10 +506,16 @@ function layout() {
   const r = stage.getBoundingClientRect();
   const maxW = Math.max(60, r.width - 32);
   const maxH = Math.max(60, r.height - 16);
-  const aspect = src.w / src.h;
+  const aspect = src.kind === 'scan' ? maxW / maxH : src.w / src.h;
   let w = maxW, h = w / aspect;
   if (h > maxH) { h = maxH; w = h * aspect; }
   w = Math.floor(w); h = Math.floor(h);
+  if (src.kind === 'scan') { src.w = w; src.h = h; }
+  if (app.recorder && (Math.round(w * dpr()) !== canvas.width || Math.round(h * dpr()) !== canvas.height)) {
+    // video encoders cannot change resolution mid-stream: finish the clip first
+    app.recorder.stop();
+    toast('Aufnahme beendet – Bildformat hat sich geändert', 2600);
+  }
   card.style.width = `${w}px`;
   card.style.height = `${h}px`;
   renderer.resize(w, h, dpr());
@@ -428,7 +554,8 @@ function requestGyro() {
   const D = window.DeviceOrientationEvent;
   const listen = () => window.addEventListener('deviceorientation', onOrient);
   if (D && typeof D.requestPermission === 'function') {
-    D.requestPermission().then((r) => { if (r === 'granted') listen(); }).catch(() => {});
+    // iOS only grants this inside a tap; without one it rejects, so allow asking again later
+    D.requestPermission().then((r) => { if (r === 'granted') listen(); else gyroAsked = false; }).catch(() => { gyroAsked = false; });
   } else if (D) listen();
 }
 function onOrient(e) {
@@ -439,6 +566,8 @@ function onOrient(e) {
   gyroBase.g += (e.gamma - gyroBase.g) * 0.004;
   renderer.gyro = { yaw: dg * 0.018, pitch: db * 0.014 };
   tilt.gx = dg * 0.18; tilt.gy = -db * 0.14;
+  const screenAngle = screen.orientation?.angle ?? window.orientation ?? 0;
+  app.orient = { alpha: e.alpha || 0, beta: e.beta, gamma: e.gamma || 0, screen: screenAngle, rel: renderer.gyro };
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -457,9 +586,11 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   canvas.setPointerCapture(e.pointerId);
+  if (app.mode === 'scan') { scanDown(e); return; }
   drag = { x: e.clientX, y: e.clientY, yaw: renderer.drag?.yaw || 0, pitch: renderer.drag?.pitch || 0, moved: false };
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (app.mode === 'scan') { scanMove(e); return; }
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
@@ -470,13 +601,57 @@ canvas.addEventListener('pointermove', (e) => {
     tilt.ty = clamp(-dy * 0.05, -9, 9);
   }
 });
-const endDrag = () => {
+const endDrag = (e) => {
+  if (e && scanPtrs.has(e.pointerId)) {
+    scanPtrs.delete(e.pointerId);
+    if (app.s.scan.gyro && !app.orient) requestGyro();
+  }
   if (!drag) return;
   drag = null;
   tilt.tx = 0; tilt.ty = 0;
 };
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
+
+// scan navigation: one finger orbits / looks, two fingers zoom / walk, double tap resets
+const scanPtrs = new Map();
+let scanPinch = 0, lastTap = 0;
+const ptrSpread = () => {
+  const [a, b] = [...scanPtrs.values()];
+  return Math.hypot(a.x - b.x, a.y - b.y);
+};
+function scanDown(e) {
+  scanPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
+  if (scanPtrs.size === 2) { scanPinch = ptrSpread(); lastTap = 0; }
+  if (scanPtrs.size === 1) {
+    const now = performance.now();
+    if (now - lastTap < 300) { resetScanView(); lastTap = 0; } else lastTap = now;
+  }
+}
+function scanMove(e) {
+  const p = scanPtrs.get(e.pointerId);
+  if (!p || !scene?.scan) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if (scanPtrs.size === 1) {
+    if (Math.abs(p.x - p.x0) + Math.abs(p.y - p.y0) > 10) lastTap = 0;
+    scanCam.drag(dx, dy, app.s.scan.nav);
+  } else if (scanPtrs.size === 2) {
+    const d = ptrSpread();
+    if (scanPinch > 0) scanCam.pinch(d / scanPinch, app.s.scan.nav, scene.scan);
+    scanPinch = d;
+  }
+}
+function resetScanView() {
+  scanCam.reset();
+  toast('Ansicht zurückgesetzt', 1200);
+}
+canvas.addEventListener('wheel', (e) => {
+  if (app.mode !== 'scan' || !scene?.scan) return;
+  e.preventDefault();
+  scanCam.pinch(Math.exp(-e.deltaY * 0.0015), app.s.scan.nav, scene.scan);
+}, { passive: false });
+document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 function startPicking() {
   app.picking = true;
@@ -512,9 +687,10 @@ function applyPreset(p) {
   const next = deepMerge(DEFAULTS, p.patch);
   next.cutout = { ...keepCutout, ...(p.patch.cutout || {}) };
   next.depth.gyro = gyro;
+  next.scan = { ...app.s.scan };
   app.s = next;
   app.preset = p.id;
-  store.set('gl.preset', p.id);
+  store.set(lookKeys().preset, p.id);
   if (next.depth.on && gyro) requestGyro();
   onStateChange({ fromPreset: true });
 }
@@ -522,7 +698,7 @@ function applyPreset(p) {
 const dock = $('dock');
 const dockTiles = new Map();
 function buildDock() {
-  for (const p of PANELS) {
+  for (const p of [...PANELS].sort((a, b) => (b.mode ? 1 : 0) - (a.mode ? 1 : 0))) {
     const b = el('button', 'layer glass');
     b.type = 'button';
     b.append(icon(p.icon), el('span', null, p.title));
@@ -558,6 +734,7 @@ function markDock() {
   for (const p of PANELS) {
     const t = dockTiles.get(p.id);
     if (!p.noToggle) t.classList.toggle('on', !!app.s[p.id].on);
+    t.hidden = !!p.mode && p.mode !== app.mode;
   }
 }
 
@@ -588,6 +765,20 @@ function cutoutNote() {
   return 'Auto: kein klarer Hintergrund erkannt – probiere <b>Farbe</b> oder <b>Person</b>.';
 }
 
+function scanNote() {
+  const sc = app.scanSrc?.scan;
+  const look = app.s.scan.nav === 'look';
+  const how = look
+    ? (app.orient && app.s.scan.gyro
+      ? 'Dreh dich mit dem iPhone, um dich im Raum umzusehen. Zwei Finger: vor und zurück gehen.'
+      : 'Wischen zum Umsehen, zwei Finger zum Gehen. Doppeltippen setzt zurück.')
+    : 'Wischen dreht den Raum, zwei Finger zoomen. Doppeltippen setzt zurück.';
+  if (!sc) return how;
+  const n = sc.tris ? `${fmtN(sc.tris)} Dreiecke` : `${fmtN(sc.count)} Punkte`;
+  const size = sc.ext ? ` · ${sc.ext.map((v) => v.toFixed(1).replace('.', ',')).join(' × ')} m` : '';
+  return `<b>${escapeHtml(sc.title)}</b> · ${n}${size}<br>${how}`;
+}
+
 function openPanel(id) {
   const p = PANELS.find((x) => x.id === id);
   if (!p) return;
@@ -595,10 +786,13 @@ function openPanel(id) {
     state: () => app.s,
     get app() { return app; },
     defaults: DEFAULTS,
-    note: (nid) => (nid === 'cutoutNote' ? cutoutNote() : ''),
+    note: (nid) => (nid === 'cutoutNote' ? cutoutNote() : nid === 'scanNote' ? scanNote() : ''),
     action: (a) => {
       if (a === 'pick') startPicking();
       if (a === 'plate') capturePlate();
+      if (a === 'scanImport') $('scanFile').click();
+      if (a === 'scanDemo') { sheet.close(); loadDemoRoom(); }
+      if (a === 'scanReset') resetScanView();
     },
     set: (path, v, live = false, extra = {}) => {
       setPath(app.s, path, v);
@@ -611,7 +805,10 @@ function openPanel(id) {
         current?.sw?.set(true);
       }
       if (path === 'depth.gyro' && v) requestGyro();
-      onStateChange({ live });
+      if (path === 'scan.nav') { setScanNav(v); return; }
+      if (path === 'scan.gyro') { scanCam.alpha0 = null; if (v) requestGyro(); }
+      if (path === 'scan.up') scene?.setUp(v);
+      onStateChange({ live, fromPreset: layer === 'scan' });
     },
   };
   const panel = buildPanel(p, ctx);
@@ -640,14 +837,14 @@ function refreshPanel() {
 function onStateChange({ fromPreset = false, live = false } = {}) {
   if (!fromPreset && app.preset) {
     app.preset = '';
-    store.set('gl.preset', '');
+    store.set(lookKeys().preset, '');
   }
   markPreset();
   markDock();
   if (!live) refreshPanel();
   else if (current) current.update();
   card.classList.toggle('transparent', app.s.matte.on && app.s.matte.fill === 'transparent');
-  saveState(app.s);
+  saveState(app.s, lookKeys().state);
 }
 
 // ---------------------------------------------------------------- search sheet
@@ -1162,13 +1359,16 @@ function syncPlay() {
 }
 $('btnPlay').addEventListener('click', () => { app.playing = !app.playing; syncPlay(); });
 $('btnLeft').addEventListener('click', () => {
-  if (app.mode === 'cam') {
+  if (app.mode === 'scan') {
+    $('scanFile').click();
+  } else if (app.mode === 'cam') {
     app.facing = app.facing === 'user' ? 'environment' : 'user';
     startCamera();
   } else openSearch();
 });
 $('btnRight').addEventListener('click', () => {
-  if (app.mode === 'cam') capturePlate();
+  if (app.mode === 'scan') setScanNav(app.s.scan.nav === 'look' ? 'orbit' : 'look');
+  else if (app.mode === 'cam') capturePlate();
   else $('file').click();
 });
 $('file').addEventListener('change', (e) => {
@@ -1181,14 +1381,24 @@ $('btnText').addEventListener('click', openText);
 $('btnSnap').addEventListener('click', snapshot);
 $('btnRecord').addEventListener('click', toggleRecord);
 $('btnSettings').addEventListener('click', openSettings);
-$('srcPill').addEventListener('click', () => { if (app.mode === 'gif') openSearch(); });
+$('srcPill').addEventListener('click', () => {
+  if (app.mode === 'gif') openSearch();
+  else if (app.mode === 'scan') openPanel('scan');
+});
+$('scanFile').addEventListener('change', (e) => {
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  sheet.close();
+  loadScanFiles(files);
+});
 
 // drag & drop on desktop
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {
   e.preventDefault();
-  const f = e.dataTransfer?.files?.[0];
-  if (f) loadFile(f);
+  const files = [...(e.dataTransfer?.files || [])];
+  if (files.some((f) => isScanFile(f.name))) loadScanFiles(files);
+  else if (files[0]) loadFile(files[0]);
 });
 
 // ---------------------------------------------------------------- render loop
@@ -1200,6 +1410,19 @@ let maskBusy = 0;
 function updateSource(dt, now) {
   const src = app.src;
   if (!src) return false;
+  if (src.kind === 'scan') {
+    if (!scene?.scan) return false;
+    const cw = renderer.cssW || 300, ch = renderer.cssH || 300;
+    const lim = { eco: 480, balanced: 640, max: 820 }[app.quality] || 640;
+    const k = Math.min(lim / Math.max(cw, ch), dpr());
+    const w = Math.max(16, Math.round(cw * k)), h = Math.max(16, Math.round(ch * k));
+    const set = app.playing ? app.s.scan : { ...app.s.scan, auto: false };
+    const tex = scene.render(set, scanCam, w, h, dt * app.speed, app.s.scan.gyro ? app.orient : null);
+    renderer.activeSrc = tex;
+    renderer.setSourceSize(w, h);
+    src.frameChanged = true;
+    return true;
+  }
   if (src.kind === 'demo') {
     if (app.playing) src.t += dt * app.speed;
     renderer.renderDemo(src.t);
@@ -1319,7 +1542,8 @@ function tick(now) {
   }
 
   // card tilt
-  const gx = app.s.depth.on ? 0 : (tilt.gx || 0), gy = app.s.depth.on ? 0 : (tilt.gy || 0);
+  const still = app.s.depth.on || app.mode === 'scan';
+  const gx = still ? 0 : (tilt.gx || 0), gy = still ? 0 : (tilt.gy || 0);
   tilt.x += ((tilt.tx + gx) - tilt.x) * 0.12;
   tilt.y += ((tilt.ty + gy) - tilt.y) * 0.12;
   card.style.transform = `rotateY(${tilt.x.toFixed(2)}deg) rotateX(${tilt.y.toFixed(2)}deg)`;
@@ -1338,6 +1562,7 @@ function tick(now) {
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); });
 canvas.addEventListener('webglcontextrestored', () => {
   renderer.init();
+  scene?.init();
   if (app.src) {
     if (app.src.dirty !== undefined) app.src.dirty = true;
     if (app.src.plate) renderer.setPlateImage(app.src.plate);
@@ -1366,10 +1591,11 @@ if (!store.get('gl.seen')) {
 const qp = new URLSearchParams(location.search);
 if (qp.get('gif')) loadUrl(qp.get('gif'), 'Link');
 if (qp.get('mode') === 'cam') setMode('cam');
+if (qp.get('mode') === 'scan') setMode('scan');
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
 // expose for debugging
-window.glyph = { app, renderer, loadUrl, setMode, openPanel, applyPreset, PRESETS };
+window.glyph = { app, renderer, loadUrl, setMode, openPanel, applyPreset, PRESETS, scanCam, loadScanFiles, get scene() { return scene; } };

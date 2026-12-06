@@ -82,7 +82,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 }
 
 .top {
-  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center;
   padding: 8px 16px 6px; gap: 10px;
 }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 17px; letter-spacing: -0.02em; }
@@ -94,6 +94,15 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.3);
 }
 #btnSettings { justify-self: end; }
+/* three mode tabs on narrow phones (iPhone SE / mini): keep only the brand mark */
+@media (max-width: 389px) {
+  .brand { font-size: 0; gap: 0; }
+  .top .seg button { padding: 7px 12px; }
+}
+@media (max-width: 330px) {
+  .top { padding-left: 12px; padding-right: 12px; gap: 8px; }
+  .top .seg button { padding: 7px 10px; font-size: 13px; }
+}
 
 .icon-btn {
   width: 40px; height: 40px; border-radius: 50%;
@@ -111,7 +120,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 }
 .seg button {
   position: relative; z-index: 1;
-  padding: 7px 18px; border-radius: 999px;
+  padding: 7px 15px; border-radius: 999px;
   font-size: 14px; font-weight: 600; color: var(--label2);
   transition: color 0.3s var(--ease);
   white-space: nowrap;

@@ -1,6 +1,6 @@
 # Glyph
 
-GIFs und die iPhone-Kamera live in Mosaik, Raster-Formen und ASCII verwandeln – direkt im Browser, ohne Server, ohne Build-Schritt.
+GIFs, die iPhone-Kamera und LiDAR-Raumscans live in Mosaik, Raster-Formen und ASCII verwandeln – direkt im Browser, ohne Server, ohne Build-Schritt.
 
 **Pipeline** (jede Stufe einzeln schaltbar und einstellbar):
 
@@ -20,11 +20,27 @@ Alle Effekte laufen als WebGL2-Shader auf der GPU – dadurch funktioniert diese
 - GIF-Suche über **Wikimedia Commons** (ohne Key), optional **GIPHY** / **Tenor** mit eigenem API-Key (wird nur lokal gespeichert)
 - Eigene GIFs, Bilder und Videos aus Fotos/Dateien, GIF-Link einfügen, Drag & Drop
 - **Kamera-Modus** mit Front-/Rückkamera und Hintergrund-Aufnahme (Countdown)
+- **Raum-Modus**: LiDAR-Scans als begehbares 3D-ASCII (siehe unten)
 - Export: PNG (auch transparent), Video-Aufnahme (MP4 auf dem iPhone, bei GIFs automatisch eine Schleife), ASCII-Text kopieren/teilen
 - Looks: Alles, ASCII, Mono, Raster, Mosaik, Braille, Blöcke, Tiefe, Rauten, Negativ, Sticker
 - Für iPhone gebaut: Dark Mode, Safe Areas, Bottom-Sheets mit Wischgeste, als App zum Home-Bildschirm hinzufügbar (PWA, offline-fähig)
 
 Bedienung: Ebene antippen → Einstellungen. Ebene lange drücken → an/aus. Doppeltipp auf einen Regler-Namen → zurücksetzen.
+
+## Raum-Modus (LiDAR)
+
+Safari gibt Webseiten **keinen** Zugriff auf den LiDAR-Sensor (auch kein WebXR). Der Raum wird deshalb mit einer LiDAR-App gescannt und als Datei importiert – ganz ohne Kamerabild:
+
+1. Raum scannen, z. B. mit **3D Scanner App**, **Scaniverse** oder **Polycam** (iPhone/iPad Pro).
+2. Exportieren als **PLY**, **OBJ** (+ Textur), **GLB/glTF**, **LAS**, **XYZ/PTS** oder **STL** (ZIPs vorher in der Dateien-App entpacken).
+3. In Glyph: **Raum → Import** und Datei(en) wählen. Ohne eigenen Scan startet ein Demo-Raum.
+
+Der Scan wird auf der GPU als Punktwolke bzw. Mesh gerendert und läuft dann durch dieselbe Effekt-Kette (Mosaik, Raster, ASCII …). Der Raum-Modus hat einen eigenen Look (Standard: dichtes Mono-ASCII mit Kantenzeichen).
+
+- **Von außen**: Puppenhaus-Ansicht, Wischen dreht, zwei Finger zoomen, langsame Auto-Drehung.
+- **Im Raum**: „Magic Window“ – das iPhone bewegen, um sich umzusehen (Gyroskop); zwei Finger = vor/zurück gehen. Ohne Sensor per Wischen.
+- Darstellung nach **Tiefe**, **Farbe** oder **Licht**, Punktgröße, Tiefenbereich, Höhe kappen (Decke weg), Oben-Achse (Auto/Y/Z).
+- Doppeltippen setzt die Ansicht zurück. Bis zu 1,5 Mio. Punkte (größere Wolken werden ausgedünnt).
 
 ## Starten
 
@@ -53,6 +69,8 @@ js/gif.js           eigener GIF-Decoder (LZW, Disposal)
 js/sources.js       GIF-Suche (Commons, GIPHY, Tenor)
 js/analysis.js      Hintergrundfarbe, Median-Hintergrund
 js/person.js        optionale Personen-Segmentierung (MediaPipe, lazy)
+js/scanio.js        Scan-Import (PLY, OBJ, GLB/glTF, LAS, XYZ, STL) + Demo-Raum
+js/scene.js         3D-Renderer für Scans (Punkte/Meshes, Orbit, Magic Window)
 js/state.js         Parameter, Looks, Panel-Schema
 js/ui.js            Sheet, Regler, Schalter
 sw.js               Service Worker (offline)
