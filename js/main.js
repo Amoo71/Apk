@@ -2,7 +2,7 @@ import { decodeGif, isGif } from './gif.js';
 import { searchGifs, fetchBytes, loadKeys, saveKeys, providers } from './sources.js';
 import { Renderer, hexToRgb } from './renderer.js';
 import {
-  DEFAULTS, PRESETS, PANELS, clone, deepMerge, setPath, loadState, saveState,
+  DEFAULTS, PRESETS, PANELS, clone, deepMerge, setPath, loadState, saveState, store,
 } from './state.js';
 import { dominantBorderColor, medianPlate, snapshotSmall } from './analysis.js';
 import { PersonSegmenter } from './person.js';
@@ -25,17 +25,17 @@ const app = {
   src: null,
   gifSrc: null,
   playing: true,
-  speed: Number(localStorage.getItem('gl.speed') || 1),
-  quality: localStorage.getItem('gl.quality') || 'balanced',
-  showFps: localStorage.getItem('gl.fps') === '1',
-  preset: localStorage.getItem('gl.preset') ?? 'stack',
+  speed: Number(store.get('gl.speed') || 1),
+  quality: store.get('gl.quality') || 'balanced',
+  showFps: store.get('gl.fps') === '1',
+  preset: store.get('gl.preset') ?? 'stack',
   facing: 'user',
   picking: false,
   recorder: null,
-  provider: localStorage.getItem('gl.provider') || 'commons',
+  provider: store.get('gl.provider') || 'commons',
   levels: [0, 1],
   levelsTarget: [0, 1],
-  query: localStorage.getItem('gl.query') || '',
+  query: store.get('gl.query') || '',
 };
 
 let renderer;
@@ -514,7 +514,7 @@ function applyPreset(p) {
   next.depth.gyro = gyro;
   app.s = next;
   app.preset = p.id;
-  localStorage.setItem('gl.preset', p.id);
+  store.set('gl.preset', p.id);
   if (next.depth.on && gyro) requestGyro();
   onStateChange({ fromPreset: true });
 }
@@ -640,7 +640,7 @@ function refreshPanel() {
 function onStateChange({ fromPreset = false, live = false } = {}) {
   if (!fromPreset && app.preset) {
     app.preset = '';
-    localStorage.setItem('gl.preset', '');
+    store.set('gl.preset', '');
   }
   markPreset();
   markDock();
@@ -657,7 +657,7 @@ function openSearch() {
   const top = el('div', 'search-bar');
   const provSeg = segmented(
     Object.values(providers).map((p) => [p.id, p.label]), app.provider,
-    (v) => { app.provider = v; localStorage.setItem('gl.provider', v); renderKeyBox(); run(true); }, 'inset',
+    (v) => { app.provider = v; store.set('gl.provider', v); renderKeyBox(); run(true); }, 'inset',
   );
   const provWrap = el('div', 'seg-wrap');
   provWrap.append(provSeg.el);
@@ -752,7 +752,7 @@ function openSearch() {
     } else if (loading || !cursor) return;
     const q = input.value.trim();
     app.query = q;
-    localStorage.setItem('gl.query', q);
+    store.set('gl.query', q);
     ctrl = new AbortController();
     const my = ++seq;
     loading = true;
@@ -814,19 +814,19 @@ function openSettings() {
   const r = el('input');
   r.type = 'range'; r.min = 0.25; r.max = 3; r.step = 0.05; r.value = app.speed;
   const paint = () => { val.textContent = `${Number(r.value).toFixed(2)}×`; r.style.setProperty('--p', `${((r.value - 0.25) / 2.75) * 100}%`); };
-  r.addEventListener('input', () => { app.speed = Number(r.value); localStorage.setItem('gl.speed', r.value); paint(); });
+  r.addEventListener('input', () => { app.speed = Number(r.value); store.set('gl.speed', r.value); paint(); });
   paint();
   sp.append(head, r);
   g1.append(sp);
   const fpsRow = el('div', 'row inline');
-  const fsw = switchEl(app.showFps, (v) => { app.showFps = v; localStorage.setItem('gl.fps', v ? '1' : '0'); $('fps').hidden = !v; });
+  const fsw = switchEl(app.showFps, (v) => { app.showFps = v; store.set('gl.fps', v ? '1' : '0'); $('fps').hidden = !v; });
   fpsRow.append(el('span', 'row-label', 'Bildrate anzeigen'), fsw.el);
   g1.append(fpsRow);
   body.append(g1);
 
   body.append(el('div', 'section-label', 'Render-Qualität'));
   const q = segmented([['eco', 'Akku'], ['balanced', 'Ausgewogen'], ['max', 'Maximal']], app.quality, (v) => {
-    app.quality = v; localStorage.setItem('gl.quality', v); layout();
+    app.quality = v; store.set('gl.quality', v); layout();
   }, 'inset');
   const qw = el('div', 'seg-wrap');
   qw.append(q.el);
@@ -1357,8 +1357,8 @@ card.classList.toggle('transparent', app.s.matte.on && app.s.matte.fill === 'tra
 setSource(demoSource());
 syncPlay();
 requestAnimationFrame(tick);
-if (!localStorage.getItem('gl.seen')) {
-  localStorage.setItem('gl.seen', '1');
+if (!store.get('gl.seen')) {
+  store.set('gl.seen', '1');
   setTimeout(() => toast('Suche ein GIF oder starte die Kamera', 3200), 900);
 }
 

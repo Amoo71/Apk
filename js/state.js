@@ -243,10 +243,16 @@ export function setPath(obj, path, value) {
   o[keys[keys.length - 1]] = value;
 }
 
+/** localStorage that never throws (private mode, sandboxed frames). */
+export const store = {
+  get(k) { try { return window.localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { window.localStorage.setItem(k, v); } catch { /* ignore */ } },
+};
+
 const STORE = 'gl.state.v1';
 export function loadState() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORE));
+    const saved = JSON.parse(store.get(STORE));
     if (saved) return deepMerge(DEFAULTS, saved);
   } catch { /* ignore */ }
   return clone(DEFAULTS);
@@ -255,6 +261,6 @@ let saveTimer = 0;
 export function saveState(s) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { localStorage.setItem(STORE, JSON.stringify(s)); } catch { /* ignore */ }
+    store.set(STORE, JSON.stringify(s));
   }, 250);
 }

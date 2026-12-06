@@ -4,10 +4,10 @@
 const KEY_STORE = 'gl.keys.v1';
 
 export function loadKeys() {
-  try { return JSON.parse(localStorage.getItem(KEY_STORE)) || {}; } catch { return {}; }
+  try { return JSON.parse(window.localStorage.getItem(KEY_STORE)) || {}; } catch { return {}; }
 }
 export function saveKeys(keys) {
-  localStorage.setItem(KEY_STORE, JSON.stringify(keys));
+  try { window.localStorage.setItem(KEY_STORE, JSON.stringify(keys)); } catch { /* ignore */ }
 }
 
 function commonsThumb(url, width, target) {
