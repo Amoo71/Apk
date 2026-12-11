@@ -86,6 +86,19 @@ index 2a67883..053f578 100644
          target_link_libraries(LYNX PUBLIC juce::juce_recommended_lto_flags)
      endif()
      if(LYNX_BUILD_TESTS)
+diff --git a/src/Batch334svCheck.inc b/src/Batch334svCheck.inc
+index a19380e..7b963c6 100644
+--- a/src/Batch334svCheck.inc
++++ b/src/Batch334svCheck.inc
+@@ -11,7 +11,7 @@
+             if (! ok && result == "OK")
+                 result = "ERROR " + what;
+         };
+-#if JUCE_MAC
++#if JUCE_MAC || JUCE_IOS
+         // (as 190sk's and 190sq's checks: the selftest has no message pump on macOS, and
+         // juce::detail::dispatchNextMessageOnSystemQueue exists only in JUCE's Linux and Windows message loops)
+         log << "skipped on macOS (the selftest has no message pump there)\n";
 diff --git a/src/Main.cpp b/src/Main.cpp
 index f2f8c6d..0ee524e 100644
 --- a/src/Main.cpp
@@ -128,6 +141,45 @@ index f2f8c6d..0ee524e 100644
              toFront (true);
              content->grabKeyboardFocus();
              // issue #62: the detached panels restored with the layout (built before this window was shown): their saved
+diff --git a/src/MenuWindows190skCheck.inc b/src/MenuWindows190skCheck.inc
+index b223f4f..c3988e9 100644
+--- a/src/MenuWindows190skCheck.inc
++++ b/src/MenuWindows190skCheck.inc
+@@ -22,7 +22,7 @@
+             if (! ok && result == "OK")
+                 result = "ERROR " + what;
+         };
+-#if JUCE_MAC
++#if JUCE_MAC || JUCE_IOS
+         log << "skipped on macOS (the selftest has no message pump there)\n";
+         return result;
+ #else
+diff --git a/src/Rea190taCheck.inc b/src/Rea190taCheck.inc
+index bd8734a..d1f67b0 100644
+--- a/src/Rea190taCheck.inc
++++ b/src/Rea190taCheck.inc
+@@ -12,7 +12,7 @@
+             if (! ok && result == "OK")
+                 result = "ERROR " + what;
+         };
+-#if JUCE_MAC
++#if JUCE_MAC || JUCE_IOS
+         // (as 190sk's checks: the selftest has no message pump on macOS)
+         log << "skipped on macOS (the selftest has no message pump there)\n";
+         return result;
+diff --git a/src/Yannik190sqCheck.inc b/src/Yannik190sqCheck.inc
+index f26eda2..8994829 100644
+--- a/src/Yannik190sqCheck.inc
++++ b/src/Yannik190sqCheck.inc
+@@ -11,7 +11,7 @@
+             if (! ok && result == "OK")
+                 result = "ERROR " + what;
+         };
+-#if JUCE_MAC
++#if JUCE_MAC || JUCE_IOS
+         // (rollup 0.1.33 step 6: as 190sk's checks; the selftest has no message pump on macOS, and
+         // juce::detail::dispatchNextMessageOnSystemQueue exists only in JUCE's Linux and Windows message loops)
+         log << "skipped on macOS (the selftest has no message pump there)\n";
 diff --git a/src/platform/IosSupport.cpp b/src/platform/IosSupport.cpp
 new file mode 100644
 index 0000000..b3e5801
@@ -282,6 +334,29 @@ index 0000000..c06507d
 +// whether a built-in plugin of this English name is listed (always true outside iOS)
 +bool pluginAllowed (const std::string& name);
 +} // namespace lynx::ios
+diff --git a/src/platform/Paths.cpp b/src/platform/Paths.cpp
+index 0c940e2..db71f5d 100644
+--- a/src/platform/Paths.cpp
++++ b/src/platform/Paths.cpp
+@@ -99,6 +99,9 @@ juce::File settingsFolder()
+     auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("LYNX");
+    #elif JUCE_MAC
+     auto folder = home().getChildFile ("Library/Application Support/LYNX");
++   #elif JUCE_IOS
++    // LYNX for iOS: the app's own Library (kept by iOS, not shown in Files)
++    auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support/LYNX");
+    #else
+     auto folder = xdgFolder ("XDG_CONFIG_HOME", ".config").getChildFile ("LYNX");
+    #endif
+@@ -119,6 +122,8 @@ juce::File cacheFolder (const juce::String& name)
+     return settingsFolder().getChildFile (name);
+    #elif JUCE_MAC
+     return home().getChildFile ("Library/Caches/LYNX").getChildFile (name);
++   #elif JUCE_IOS
++    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Caches/LYNX").getChildFile (name);
+    #else
+     return xdgFolder ("XDG_CACHE_HOME", ".cache").getChildFile ("LYNX").getChildFile (name);
+    #endif
 diff --git a/src/ui/QuickPick.cpp b/src/ui/QuickPick.cpp
 index 5aeda42..3031839 100644
 --- a/src/ui/QuickPick.cpp
@@ -320,3 +395,22 @@ index 5aeda42..3031839 100644
              const auto flEngine = natives::effectEngine (kind) != nullptr;
              out.push_back ({ std::string ("lynx:fx:") + effectInfo (kind).name, addableEffectName (kind),
                               flEngine ? tr ("built-in FL engine") : tr ("built-in"), flEngine ? 1 : 0,
+diff --git a/src/ui/VisualGl.cpp b/src/ui/VisualGl.cpp
+index b8f8b24..22d3510 100644
+--- a/src/ui/VisualGl.cpp
++++ b/src/ui/VisualGl.cpp
+@@ -648,7 +648,14 @@ struct GlSceneRenderer::Impl
+         std::vector<std::uint8_t> rows ((std::size_t) w * (std::size_t) h * 4);
+         glBindFramebuffer (GL_FRAMEBUFFER, out.getFrameBufferID());
+         glPixelStorei (GL_PACK_ALIGNMENT, 4);
++       #if JUCE_IOS
++        // (OpenGL ES reads RGBA only: swap to BGRA)
++        glReadPixels (0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rows.data());
++        for (std::size_t i = 0; i + 3 < rows.size(); i += 4)
++            std::swap (rows[i], rows[i + 2]);
++       #else
+         glReadPixels (0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, rows.data());
++       #endif
+         glBindFramebuffer (GL_FRAMEBUFFER, context->getFrameBufferID());
+         const auto stride = (std::size_t) w * 4;
+         for (int y = 0; y < h; ++y) // GL's first row is the bottom one

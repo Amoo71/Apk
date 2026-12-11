@@ -24,9 +24,18 @@ for p in "$here"/patches/*.patch; do
 done
 
 # 2. configure (Xcode project for iOS, no signing)
+# (Xcode ignores CMake's compiler launchers: clang is wrapped through the CC / CXX build settings instead)
 launcher=()
 if command -v ccache > /dev/null; then
-    launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+    wrap="$work/ccache-bin"
+    mkdir -p "$wrap"
+    clang="$(xcrun -f clang)"
+    clangxx="$(xcrun -f clang++)"
+    printf '#!/bin/sh\nexec ccache "%s" "$@"\n' "$clang" > "$wrap/clang"
+    printf '#!/bin/sh\nexec ccache "%s" "$@"\n' "$clangxx" > "$wrap/clang++"
+    chmod +x "$wrap/clang" "$wrap/clang++"
+    launcher=(-DCMAKE_XCODE_ATTRIBUTE_CC="$wrap/clang" -DCMAKE_XCODE_ATTRIBUTE_CXX="$wrap/clang++"
+              -DCMAKE_XCODE_ATTRIBUTE_LD="$clang" -DCMAKE_XCODE_ATTRIBUTE_LDPLUSPLUS="$clangxx")
 fi
 cmake -S "$work/lynx" -B "$work/lynx/build" -G Xcode \
     -DCMAKE_SYSTEM_NAME=iOS \
