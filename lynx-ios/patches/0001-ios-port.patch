@@ -1,0 +1,322 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2a67883..053f578 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -5,6 +5,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+ 
+ project(LYNX VERSION 0.1.34 LANGUAGES C CXX)
+ 
++# LYNX for iOS (lynx-ios port): CMAKE_SYSTEM_NAME=iOS; the desktop-only parts (plugin hosting, helper processes,
++# AppKit sources) are left out
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    set(LYNX_IOS ON)
++    add_compile_definitions(LYNX_IOS=1)
++endif()
++
+ # The release stage (round 190vr): 0.1.34 is the first beta ("LYNX SHARE 0.1.34 beta", tag v0.1.34-beta). The app's
+ # own version stays the bare number above (savedBy stamps, crash reports, the update check, live sessions); the stage
+ # names the release tag, the package files (LYNX-<version>-<stage>-...) and the site's Updates anchor (#v<version>-<stage>).
+@@ -613,6 +620,21 @@ if(LYNX_BUILD_APP)
+         lynx_patch_juce("${juce_SOURCE_DIR}")
+     endif()
+ 
++    set(LYNX_PLIST_TO_MERGE "<plist><dict><key>CFBundleName</key><string>LYNX SHARE</string><key>CFBundleDisplayName</key><string>LYNX SHARE</string><key>LSMinimumSystemVersion</key><string>11.0</string><key>NSHighResolutionCapable</key><true/></dict></plist>")
++    set(LYNX_IOS_APP_OPTIONS "")
++    if(LYNX_IOS)
++        # landscape only, full screen, the app's Documents folder visible in Files / LiveContainer (Plugins, projects)
++        set(LYNX_IOS_APP_OPTIONS
++            TARGETED_DEVICE_FAMILY "1,2"
++            IPHONE_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
++            IPAD_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
++            FILE_SHARING_ENABLED TRUE
++            DOCUMENT_BROWSER_ENABLED FALSE
++            STATUS_BAR_HIDDEN TRUE
++            REQUIRES_FULL_SCREEN TRUE
++            BACKGROUND_AUDIO_ENABLED TRUE)
++        set(LYNX_PLIST_TO_MERGE "<plist><dict><key>CFBundleName</key><string>LYNX SHARE</string><key>CFBundleDisplayName</key><string>LYNX</string><key>LSSupportsOpeningDocumentsInPlace</key><true/><key>UIFileSharingEnabled</key><true/><key>MinimumOSVersion</key><string>15.0</string></dict></plist>")
++    endif()
+     juce_add_gui_app(LYNX
+         PRODUCT_NAME "LYNX"
+         COMPANY_NAME "Ka1-S"
+@@ -627,10 +649,12 @@ if(LYNX_BUILD_APP)
+         MICROPHONE_PERMISSION_TEXT "LYNX SHARE records audio from your microphone or audio interface when you arm a track and press Record."
+         DOCUMENT_EXTENSIONS lynx flp mid
+         HARDENED_RUNTIME_ENABLED FALSE
+-        PLIST_TO_MERGE "<plist><dict><key>CFBundleName</key><string>LYNX SHARE</string><key>CFBundleDisplayName</key><string>LYNX SHARE</string><key>LSMinimumSystemVersion</key><string>11.0</string><key>NSHighResolutionCapable</key><true/></dict></plist>")
++        ${LYNX_IOS_APP_OPTIONS}
++        PLIST_TO_MERGE "${LYNX_PLIST_TO_MERGE}")
+ 
+     # (a list: the plugin build, cmake/LynxPlugins.cmake, compiles the same sources without Main.cpp)
+     set(LYNX_APP_SOURCES
++        src/platform/IosSupport.cpp # LYNX for iOS (a no-op elsewhere)
+         src/platform/FileTypes.cpp
+         src/platform/CrashGuard.cpp
+         src/platform/Paths.cpp
+@@ -926,9 +950,9 @@ if(LYNX_BUILD_APP)
+     target_compile_definitions(LYNX PRIVATE
+         JUCE_WEB_BROWSER=0
+         JUCE_USE_CURL=0
+-        JUCE_PLUGINHOST_VST3=1
++        JUCE_PLUGINHOST_VST3=$<IF:$<BOOL:${LYNX_IOS}>,0,1>
+         # ARA 2 hosting (round 190kx): Celemony's ARA SDK 2.1 headers and library sources in third_party/ara (Apache-2.0)
+-        JUCE_PLUGINHOST_ARA=1
++        JUCE_PLUGINHOST_ARA=$<IF:$<BOOL:${LYNX_IOS}>,0,1>
+         # MP3 is read by LYNX (src/engine/Mp3Format, minimp3; round 157b), not by JUCE's MP3AudioFormat
+         JUCE_USE_MP3AUDIOFORMAT=0
+         JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LYNX,JUCE_PRODUCT_NAME>"
+@@ -943,6 +967,12 @@ if(LYNX_BUILD_APP)
+         target_link_libraries(LYNX PRIVATE ws2_32 iphlpapi) # Ableton Link's sockets and network interfaces (round 190gl)
+         # the system's video decoder (round 174d) and AAC encoder (M4A export, engine/AacEncoderWindows.cpp)
+         target_link_libraries(LYNX PRIVATE mfplat mfreadwrite mfuuid propsys)
++    elseif(LYNX_IOS)
++        target_compile_definitions(LYNX PRIVATE JUCE_PLUGINHOST_AU=0)
++        # the UI glue (one 45k-line unit) at -O1: hours less on CI, the audio code keeps -O2
++        set_source_files_properties(src/Main.cpp PROPERTIES COMPILE_OPTIONS "-O1")
++        target_link_libraries(LYNX PRIVATE "-framework QuartzCore" "-framework AVFoundation" "-framework CoreMedia"
++                              "-framework CoreVideo" "-framework AudioToolbox" "-framework CoreFoundation")
+     elseif(APPLE)
+         target_compile_definitions(LYNX PRIVATE JUCE_PLUGINHOST_AU=1)
+         # the system's video decoder (round 174d, ui/VideoMediaMac.mm; manual retain / release)
+@@ -1005,7 +1035,7 @@ if(LYNX_BUILD_APP)
+     # LTO for the shipped app; the Tests workflow builds without it (round speed185a: the LTO link was 7 of the 8.5
+     # minutes of a cached CI App build). -DLYNX_LTO=OFF
+     option(LYNX_LTO "Link the app with link-time optimisation" ON)
+-    if(LYNX_LTO)
++    if(LYNX_LTO AND NOT LYNX_IOS)
+         target_link_libraries(LYNX PUBLIC juce::juce_recommended_lto_flags)
+     endif()
+     if(LYNX_BUILD_TESTS)
+diff --git a/src/Main.cpp b/src/Main.cpp
+index f2f8c6d..0ee524e 100644
+--- a/src/Main.cpp
++++ b/src/Main.cpp
+@@ -1,4 +1,5 @@
+ #include <cfenv>
++#include "platform/IosSupport.h" // LYNX for iOS
+ #include <random> // round 190sp (src/Undo190spCheck.inc)
+ #if defined(__linux__)
+  #include <malloc.h> // round 190sp: mallinfo2 (src/Undo190spCheck.inc)
+@@ -44639,6 +44640,13 @@ private:
+             maximiseOnReveal = (firstStart || saved.startsWithIgnoreCase ("fs")) && ! lynx::startupguard::active();
+             if (saved.isNotEmpty())
+                 restoreWindowStateFromString (saved.startsWithIgnoreCase ("fs") ? saved.substring (2).trim() : saved);
++           #if JUCE_IOS
++            // LYNX for iOS: one full-screen window without a title bar, the desktop layout zoomed out to fit
++            setUsingNativeTitleBar (false);
++            setTitleBarHeight (0);
++            setResizable (false, false);
++            maximiseOnReveal = false;
++           #endif
+         }
+ 
+         // Shows the window (built hidden while the splash screen is up).
+@@ -44656,10 +44664,17 @@ private:
+                         return transport.playing.load() ? std::fmod (transport.positionTicks.load(), bar) / bar : -1.0;
+                     });
+                 });
++           #if JUCE_IOS
++            lynx::ios::applyFitScale();
++            setFullScreen (true);
++            if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
++                setBounds (display->totalArea);
++           #else
+             lynx::applyWindowChrome (*this);
+             lynx::fitWindowOnScreen (*this); // a size saved at another UI zoom still fits (round 163)
+             if (maximiseOnReveal)
+                 setFullScreen (true); // (a title-bar window: maximized, the taskbar stays)
++           #endif
+             toFront (true);
+             content->grabKeyboardFocus();
+             // issue #62: the detached panels restored with the layout (built before this window was shown): their saved
+diff --git a/src/platform/IosSupport.cpp b/src/platform/IosSupport.cpp
+new file mode 100644
+index 0000000..b3e5801
+--- /dev/null
++++ b/src/platform/IosSupport.cpp
+@@ -0,0 +1,120 @@
++#include "platform/IosSupport.h"
++
++#include <juce_gui_basics/juce_gui_basics.h>
++
++#include <algorithm>
++#include <cctype>
++#include <vector>
++
++namespace lynx::ios
++{
++bool active() noexcept
++{
++   #if JUCE_IOS
++    return true;
++   #else
++    return false;
++   #endif
++}
++
++namespace
++{
++juce::File documents()
++{
++    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
++}
++
++// lower case, words separated by single spaces, with a leading space (" fruity parametric eq 2")
++std::string words (const std::string& text)
++{
++    std::string out = " ";
++    for (const auto ch : text)
++    {
++        const auto c = (unsigned char) ch;
++        if (std::isalnum (c))
++            out += (char) std::tolower (c);
++        else if (out.back() != ' ')
++            out += ' ';
++    }
++    while (out.size() > 1 && out.back() == ' ')
++        out.pop_back();
++    return out;
++}
++
++// the plugins the user asked for: EQs, reverbs, Blood Overdrive, Bass Boost, all filters, 3x Osc (+ the Sampler)
++const char* const defaults[] = { "EQ", "Reverb", "Reeverb", "LuxeVerb", "Blood Overdrive", "Bass Boost", "Filter", "Philter",
++                                 "Fast LP", "3x Osc", "Osc", "Sampler" };
++
++std::vector<std::string> patterns()
++{
++    const auto folder = documents().getChildFile ("Plugins");
++    if (! folder.isDirectory())
++    {
++        if (folder.createDirectory().wasOk())
++        {
++            for (const auto* name : defaults)
++                folder.getChildFile (juce::String (name) + ".txt").create();
++            folder.getChildFile ("_README.md")
++                .replaceWithText ("Plugins for LYNX iOS\n\nEvery file in this folder enables the built-in plugins whose name has a word "
++                                  "starting with the file's name (without the extension).\nExamples: \"Delay.txt\" enables every delay, "
++                                  "\"Fruity Delay 3.txt\" only that one. Delete a file to hide those plugins again.\n"
++                                  "Files whose name starts with \"_\" are ignored. Changes show the next time a plugin menu opens.\n");
++        }
++        else
++        {
++            std::vector<std::string> out;
++            for (const auto* name : defaults)
++                out.push_back (words (name));
++            return out;
++        }
++    }
++    std::vector<std::string> out;
++    for (const auto& f : folder.findChildFiles (juce::File::findFilesAndDirectories, false))
++    {
++        const auto name = f.getFileNameWithoutExtension();
++        if (name.isEmpty() || name.startsWithChar ('_') || name.startsWithChar ('.'))
++            continue;
++        if (const auto w = words (name.toStdString()); w.size() > 1)
++            out.push_back (w);
++    }
++    return out;
++}
++} // namespace
++
++void applyFitScale()
++{
++   #if JUCE_IOS
++    auto& desktop = juce::Desktop::getInstance();
++    float scale = 0.0f;
++    if (const auto zoom = documents().getChildFile ("zoom.txt"); zoom.existsAsFile())
++        scale = (float) zoom.loadFileAsString().trim().getIntValue() / 100.0f;
++    if (scale < 0.25f || scale > 3.0f)
++    {
++        desktop.setGlobalScaleFactor (1.0f);
++        scale = 1.0f;
++        if (const auto* display = desktop.getDisplays().getPrimaryDisplay())
++        {
++            const auto area = display->totalArea; // in points at zoom 1
++            const auto w = (float) juce::jmax (area.getWidth(), area.getHeight());
++            const auto h = (float) juce::jmin (area.getWidth(), area.getHeight());
++            scale = juce::jmin (1.0f, w / 1280.0f, h / 720.0f);
++        }
++    }
++    desktop.setGlobalScaleFactor (scale);
++   #endif
++}
++
++bool pluginAllowed (const std::string& name)
++{
++   #if JUCE_IOS
++    const auto n = words (name);
++    for (const auto& p : patterns())
++        if (n.find (p) != std::string::npos)
++            return true;
++    return false;
++   #else
++    (void) name;
++    return true;
++   #endif
++}
++} // namespace lynx::ios
+diff --git a/src/platform/IosSupport.h b/src/platform/IosSupport.h
+new file mode 100644
+index 0000000..c06507d
+--- /dev/null
++++ b/src/platform/IosSupport.h
+@@ -0,0 +1,22 @@
++#pragma once
++
++// LYNX for iOS (lynx-ios port): the parts of the iPhone / iPad build that have no desktop counterpart.
++//
++// - The desktop layout is shown whole on the small landscape screen: a global zoom that fits LYNX's design size
++//   (1280 x 720) into the display, or the percentage written in Documents/zoom.txt (e.g. "60").
++// - The plugin lists show only the plugins enabled by files in Documents/Plugins: every file's name (without its
++//   extension) is a pattern, and a plugin is listed when a word of its name starts with it ("EQ" lists Parametric EQ 2,
++//   EQUO, 7 Band EQ...; "Fruity Delay 3" lists that one). The folder is made on first use with the default set.
++//   Elsewhere (desktop builds) every plugin is listed, as before.
++
++#include <string>
++
++namespace lynx::ios
++{
++// true in the iOS build
++bool active() noexcept;
++// sets the global zoom described above (iOS only; a no-op elsewhere)
++void applyFitScale();
++// whether a built-in plugin of this English name is listed (always true outside iOS)
++bool pluginAllowed (const std::string& name);
++} // namespace lynx::ios
+diff --git a/src/ui/QuickPick.cpp b/src/ui/QuickPick.cpp
+index 5aeda42..3031839 100644
+--- a/src/ui/QuickPick.cpp
++++ b/src/ui/QuickPick.cpp
+@@ -12,6 +12,7 @@
+ #include "core/Preferences.h"
+ #include "core/ProjectContents.h"
+ #include "engine/PluginHost.h"
++#include "platform/IosSupport.h"
+ #include "platform/Paths.h"
+ #include "ui/ChannelRackComponent.h"
+ #include "ui/I18n.h"
+@@ -24,6 +25,14 @@ namespace lynx::quickpick
+ std::vector<GeneratorEntry> generatorEntries (AudioEngine& engine, bool withUnavailable)
+ {
+     auto out = generators::entries (engine, withUnavailable);
++    // LYNX for iOS: only the plugins enabled in Documents/Plugins (platform/IosSupport.h)
++    if (ios::active())
++        out.erase (std::remove_if (out.begin(), out.end(),
++                                   [] (const GeneratorEntry& e) {
++                                       const auto name = e.key.rfind ("lynx:gen:", 0) == 0 ? e.key.substr (9) : e.key;
++                                       return ! ios::pluginAllowed (name) && ! ios::pluginAllowed (e.label.toStdString());
++                                   }),
++                   out.end());
+     for (auto& entry : out)
+     {
+         if (entry.folder == 1)
+@@ -48,6 +57,10 @@ std::vector<EffectEntry> effectEntries (AudioEngine& engine, bool withUnavailabl
+     for (const auto kind : addableEffects())
+         if (const auto available = addableEffectAvailable (kind); available || withUnavailable)
+         {
++            // LYNX for iOS: only the plugins enabled in Documents/Plugins (platform/IosSupport.h)
++            if (ios::active() && ! ios::pluginAllowed (effectInfo (kind).name)
++                && ! ios::pluginAllowed (addableEffectName (kind).toStdString()))
++                continue;
+             const auto flEngine = natives::effectEngine (kind) != nullptr;
+             out.push_back ({ std::string ("lynx:fx:") + effectInfo (kind).name, addableEffectName (kind),
+                              flEngine ? tr ("built-in FL engine") : tr ("built-in"), flEngine ? 1 : 0,
