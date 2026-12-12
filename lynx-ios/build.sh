@@ -7,6 +7,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 out="${1:-$PWD/out}"
 work="${WORK_DIR:-$PWD/work}"
 config="${LYNX_CONFIG:-Release}"
+sdk="${LYNX_SDK:-iphoneos}" # iphoneos (the .ipa) or iphonesimulator (an .app for the Simulator test)
 commit="$(tr -d '[:space:]' < "$here/LYNX_COMMIT")"
 mkdir -p "$out" "$work"
 out="$(cd "$out" && pwd)"   # absolute: the packaging step runs in $work
@@ -19,7 +20,7 @@ if [[ ! -d "$work/lynx/.git" ]]; then
 fi
 git -C "$work/lynx" fetch -q --depth 1 origin "$commit"
 git -C "$work/lynx" checkout -q --force FETCH_HEAD
-git -C "$work/lynx" clean -qfdx -e build
+git -C "$work/lynx" clean -qfdx
 for p in "$here"/patches/*.patch; do
     echo "applying $(basename "$p")"
     git -C "$work/lynx" apply --whitespace=nowarn "$p"
@@ -41,6 +42,7 @@ if command -v ccache > /dev/null; then
 fi
 cmake -S "$work/lynx" -B "$work/lynx/build" -G Xcode \
     -DCMAKE_SYSTEM_NAME=iOS \
+    -DCMAKE_OSX_SYSROOT="$sdk" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
     -DCMAKE_OSX_ARCHITECTURES=arm64 \
     -DLYNX_BUILD_TESTS=OFF -DLYNX_BUILD_TOOLS=OFF -DLYNX_LTO=OFF \
@@ -54,7 +56,7 @@ cmake -S "$work/lynx" -B "$work/lynx/build" -G Xcode \
 defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES || true
 set +e
 xcodebuild -project "$work/lynx/build/LYNX.xcodeproj" -target LYNX -configuration "$config" \
-    -sdk iphoneos -arch arm64 -jobs "$(sysctl -n hw.ncpu)" \
+    -sdk "$sdk" -arch arm64 -jobs "$(sysctl -n hw.ncpu)" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
     COMPILER_INDEX_STORE_ENABLE=NO build > "$out/build.log" 2>&1
 status=$?
@@ -70,6 +72,11 @@ fi
 # 4. package the unsigned .ipa
 app="$(find "$work/lynx/build" -type d -name 'LYNX.app' -path "*${config}*" | head -1)"
 [[ -n "$app" ]] || { echo "::error::LYNX.app not found"; exit 1; }
+echo "$app" > "$out/app-path.txt"
+if [[ "$sdk" != iphoneos ]]; then
+    echo "built $app"
+    exit 0
+fi
 rm -rf "$work/Payload"
 mkdir -p "$work/Payload"
 cp -R "$app" "$work/Payload/"

@@ -96,3 +96,74 @@ jobs:
             gh release create "$tag" --target "$GITHUB_SHA" --title "LYNX iOS (neuester Build)" --notes "$notes" --prerelease
           fi
           gh release upload "$tag" out/LYNX-iOS.ipa --clobber
+
+  # The same app for the iOS Simulator, started there for a minute: its start-up trace, crash log and the system's crash
+  # report are printed, so a crash at start can be seen without a device.
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 340
+    env:
+      LYNX_CONFIG: Release
+      LYNX_SDK: iphonesimulator
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 4G
+      CCACHE_SLOPPINESS: clang_index_store,include_file_ctime,include_file_mtime,file_macro,time_macros,modules
+      CCACHE_COMPILERCHECK: content
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: brew install ccache || true
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: lynx-iossim-ccache-${{ hashFiles('lynx-ios/LYNX_COMMIT') }}-${{ github.run_id }}
+          restore-keys: |
+            lynx-iossim-ccache-${{ hashFiles('lynx-ios/LYNX_COMMIT') }}-
+            lynx-iossim-ccache-
+
+      - name: Build for the Simulator
+        run: ./lynx-ios/build.sh "$PWD/out"
+
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: lynx-iossim-ccache-${{ hashFiles('lynx-ios/LYNX_COMMIT') }}-${{ github.run_id }}
+
+      - name: Start in the Simulator
+        run: |
+          app="$(cat out/app-path.txt)"
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')"
+          echo "device $device, bundle $bundle"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          (xcrun simctl launch --console-pty --terminate-running-process "$device" "$bundle" > out/console.txt 2>&1 &)
+          sleep 75
+          data="$(xcrun simctl get_app_container "$device" "$bundle" data)"
+          echo "=== app still running?"; xcrun simctl spawn "$device" launchctl list | grep -i lynx || echo "NOT RUNNING"
+          xcrun simctl io "$device" screenshot out/screen.png || true
+          for f in "$data/Documents/lynx-boot.log" "$data/Documents/lynx-crash.log" "$data/Documents/LYNX Settings/startup.log"; do
+            echo "=== $f"; cat "$f" 2>/dev/null || echo "(none)"
+          done
+          echo "=== console (last 80 lines)"; tail -80 out/console.txt || true
+          echo "=== system crash reports"
+          for r in $(ls -t ~/Library/Logs/DiagnosticReports/*LYNX* 2>/dev/null | head -2); do echo "--- $r"; head -120 "$r"; done
+
+      - name: Upload Simulator results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lynx-iossim-results
+          path: |
+            out/screen.png
+            out/console.txt
+            out/build.log
+          if-no-files-found: ignore

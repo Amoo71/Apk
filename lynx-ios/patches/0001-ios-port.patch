@@ -100,7 +100,7 @@ index a19380e..7b963c6 100644
          // juce::detail::dispatchNextMessageOnSystemQueue exists only in JUCE's Linux and Windows message loops)
          log << "skipped on macOS (the selftest has no message pump there)\n";
 diff --git a/src/Main.cpp b/src/Main.cpp
-index f2f8c6d..0ee524e 100644
+index f2f8c6d..441315b 100644
 --- a/src/Main.cpp
 +++ b/src/Main.cpp
 @@ -1,4 +1,5 @@
@@ -109,7 +109,20 @@ index f2f8c6d..0ee524e 100644
  #include <random> // round 190sp (src/Undo190spCheck.inc)
  #if defined(__linux__)
   #include <malloc.h> // round 190sp: mallinfo2 (src/Undo190spCheck.inc)
-@@ -44639,6 +44640,13 @@ private:
+@@ -572,7 +573,12 @@ struct StartupTrace
+     // (round 190go: always kept, as a field-readable start-up timeline; written to startup.log 5 s and 15 s after the
+     // window — with LYNX_TRACE_STARTUP set, at every step as before, so a start that hangs still leaves its last step)
+     const bool on = true;
++    // (LYNX for iOS: always at every step, so a start that crashes leaves its last step in Documents/LYNX Settings)
++   #if JUCE_IOS
++    const bool eachStep = true;
++   #else
+     const bool eachStep = std::getenv ("LYNX_TRACE_STARTUP") != nullptr;
++   #endif
+     juce::String text;
+     clock::time_point last = t0;
+     std::int64_t lastPrivate = 0;
+@@ -44639,6 +44645,13 @@ private:
              maximiseOnReveal = (firstStart || saved.startsWithIgnoreCase ("fs")) && ! lynx::startupguard::active();
              if (saved.isNotEmpty())
                  restoreWindowStateFromString (saved.startsWithIgnoreCase ("fs") ? saved.substring (2).trim() : saved);
@@ -123,7 +136,7 @@ index f2f8c6d..0ee524e 100644
          }
  
          // Shows the window (built hidden while the splash screen is up).
-@@ -44656,10 +44664,17 @@ private:
+@@ -44656,10 +44669,17 @@ private:
                          return transport.playing.load() ? std::fmod (transport.positionTicks.load(), bar) / bar : -1.0;
                      });
                  });
@@ -199,10 +212,10 @@ index c98a613..7638434 100644
      {
 diff --git a/src/platform/IosSupport.cpp b/src/platform/IosSupport.cpp
 new file mode 100644
-index 0000000..b3e5801
+index 0000000..e739635
 --- /dev/null
 +++ b/src/platform/IosSupport.cpp
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,257 @@
 +#include "platform/IosSupport.h"
 +
 +#include <juce_gui_basics/juce_gui_basics.h>
@@ -210,6 +223,143 @@ index 0000000..b3e5801
 +#include <algorithm>
 +#include <cctype>
 +#include <vector>
++
++#if JUCE_IOS
++ #include <csignal>
++ #include <cstdio>
++ #include <cstdlib>
++ #include <cstring>
++ #include <ctime>
++ #include <exception>
++ #include <execinfo.h>
++ #include <fcntl.h>
++ #include <unistd.h>
++#endif
++
++#if JUCE_IOS
++// The first trace of a start, before anything of LYNX or JUCE runs (static initialisation): Documents/lynx-boot.log says
++// the app was loaded, and a crash (a signal, also a stack overflow: the handler runs on its own stack) or an uncaught
++// exception appends its signal and call stack to Documents/lynx-crash.log. Readable in Files / LiveContainer.
++namespace
++{
++char crashPath[1024] {};
++char altStack[256 * 1024];
++
++void writeText (int fd, const char* text) noexcept
++{
++    if (fd >= 0 && text != nullptr)
++        (void) ::write (fd, text, std::strlen (text));
++}
++
++void writeNumber (int fd, long value) noexcept
++{
++    char digits[32];
++    int n = 0;
++    bool negative = value < 0;
++    unsigned long v = negative ? (unsigned long) -value : (unsigned long) value;
++    do
++    {
++        digits[n++] = (char) ('0' + (int) (v % 10));
++        v /= 10;
++    } while (v != 0 && n < 30);
++    if (negative)
++        digits[n++] = '-';
++    char out[32];
++    for (int i = 0; i < n; ++i)
++        out[i] = digits[n - 1 - i];
++    (void) ::write (fd, out, (size_t) n);
++}
++
++void crashed (int sig, siginfo_t* info, void*) noexcept
++{
++    const int fd = ::open (crashPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
++    writeText (fd, "\n=== LYNX crashed: signal ");
++    writeNumber (fd, sig);
++    writeText (fd, " (");
++    writeText (fd, sig == SIGSEGV ? "SIGSEGV" : sig == SIGBUS ? "SIGBUS" : sig == SIGABRT ? "SIGABRT" : sig == SIGILL ? "SIGILL"
++                                                                                                   : sig == SIGFPE ? "SIGFPE" : sig == SIGTRAP ? "SIGTRAP" : "?");
++    writeText (fd, "), address 0x");
++    {
++        char hex[20];
++        auto a = (unsigned long) (info != nullptr ? info->si_addr : nullptr);
++        int n = 0;
++        do
++        {
++            const int d = (int) (a & 15);
++            hex[n++] = (char) (d < 10 ? '0' + d : 'a' + d - 10);
++            a >>= 4;
++        } while (a != 0 && n < 18);
++        for (int i = n - 1; i >= 0; --i)
++            (void) ::write (fd, hex + i, 1);
++    }
++    writeText (fd, "\n");
++    void* frames[128];
++    const int count = ::backtrace (frames, 128);
++    ::backtrace_symbols_fd (frames, count, fd);
++    if (fd >= 0)
++        ::close (fd);
++    ::signal (sig, SIG_DFL);
++    ::raise (sig);
++}
++
++void terminated()
++{
++    const int fd = ::open (crashPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
++    writeText (fd, "\n=== LYNX: uncaught exception");
++    if (auto e = std::current_exception())
++    {
++        try
++        {
++            std::rethrow_exception (e);
++        }
++        catch (const std::exception& x)
++        {
++            writeText (fd, ": ");
++            writeText (fd, x.what());
++        }
++        catch (...)
++        {
++        }
++    }
++    writeText (fd, "\n");
++    void* frames[128];
++    const int count = ::backtrace (frames, 128);
++    ::backtrace_symbols_fd (frames, count, fd);
++    if (fd >= 0)
++        ::close (fd);
++    std::abort();
++}
++
++struct Boot
++{
++    Boot()
++    {
++        const char* home = std::getenv ("HOME");
++        if (home == nullptr)
++            return;
++        std::snprintf (crashPath, sizeof (crashPath), "%s/Documents/lynx-crash.log", home);
++        char bootPath[1024];
++        std::snprintf (bootPath, sizeof (bootPath), "%s/Documents/lynx-boot.log", home);
++        if (auto* f = std::fopen (bootPath, "w"))
++        {
++            std::fprintf (f, "LYNX loaded at %ld (HOME=%s)\n", (long) std::time (nullptr), home);
++            std::fclose (f);
++        }
++        stack_t ss {};
++        ss.ss_sp = altStack;
++        ss.ss_size = sizeof (altStack);
++        ::sigaltstack (&ss, nullptr);
++        struct sigaction sa {};
++        sa.sa_sigaction = crashed;
++        sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
++        sigemptyset (&sa.sa_mask);
++        for (int sig : { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP })
++            ::sigaction (sig, &sa, nullptr);
++        std::set_terminate (terminated);
++    }
++} boot;
++} // namespace
++#endif
 +
 +namespace lynx::ios
 +{
@@ -352,7 +502,7 @@ index 0000000..c06507d
 +bool pluginAllowed (const std::string& name);
 +} // namespace lynx::ios
 diff --git a/src/platform/Paths.cpp b/src/platform/Paths.cpp
-index 0c940e2..db71f5d 100644
+index 0c940e2..b619e87 100644
 --- a/src/platform/Paths.cpp
 +++ b/src/platform/Paths.cpp
 @@ -99,6 +99,9 @@ juce::File settingsFolder()
@@ -360,8 +510,8 @@ index 0c940e2..db71f5d 100644
     #elif JUCE_MAC
      auto folder = home().getChildFile ("Library/Application Support/LYNX");
 +   #elif JUCE_IOS
-+    // LYNX for iOS: the app's own Library (kept by iOS, not shown in Files)
-+    auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support/LYNX");
++    // LYNX for iOS: in the app's Documents (shown in Files / LiveContainer), so startup.log and crash reports can be read
++    auto folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("LYNX Settings");
     #else
      auto folder = xdgFolder ("XDG_CONFIG_HOME", ".config").getChildFile ("LYNX");
     #endif
