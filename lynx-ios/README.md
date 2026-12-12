@@ -20,6 +20,17 @@ deren Name ein Wort enthält, das mit dem Dateinamen beginnt (die Endung zählt 
 Standardmäßig angelegt: EQ, Reverb, Reeverb, LuxeVerb, Blood Overdrive, Bass Boost, Filter, Philter, Fast LP, 3x Osc,
 Osc, Sampler. Änderungen gelten beim nächsten Öffnen eines Plugin-Menüs.
 
+## Update
+
+In der App: Hilfe › *Check for updates...* öffnet LiveContainer mit dem festen Release-Link
+(`livecontainer://install?url=...`), LiveContainer installiert die neueste Version (Dokumente bleiben).
+Ohne LiveContainer öffnet sich der Download-Link im Browser.
+
+## Logs
+
+Im Dokumente-Ordner: `lynx-boot.log` (App geladen), `lynx-crash.log` (Absturz mit Aufrufliste),
+`LYNX Settings/startup.log` (Startablauf).
+
 ## Zoom
 
 Standard: so weit herausgezoomt, dass 1280 × 720 Punkte auf den Bildschirm passen. Eigener Wert: Datei `zoom.txt`

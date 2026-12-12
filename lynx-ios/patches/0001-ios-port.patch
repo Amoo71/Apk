@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 2a67883..053f578 100644
+index 2a67883..ce4fdf2 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -5,6 +5,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
@@ -64,7 +64,7 @@ index 2a67883..053f578 100644
          # MP3 is read by LYNX (src/engine/Mp3Format, minimp3; round 157b), not by JUCE's MP3AudioFormat
          JUCE_USE_MP3AUDIOFORMAT=0
          JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LYNX,JUCE_PRODUCT_NAME>"
-@@ -943,6 +967,12 @@ if(LYNX_BUILD_APP)
+@@ -943,6 +967,16 @@ if(LYNX_BUILD_APP)
          target_link_libraries(LYNX PRIVATE ws2_32 iphlpapi) # Ableton Link's sockets and network interfaces (round 190gl)
          # the system's video decoder (round 174d) and AAC encoder (M4A export, engine/AacEncoderWindows.cpp)
          target_link_libraries(LYNX PRIVATE mfplat mfreadwrite mfuuid propsys)
@@ -72,12 +72,16 @@ index 2a67883..053f578 100644
 +        target_compile_definitions(LYNX PRIVATE JUCE_PLUGINHOST_AU=0)
 +        # the UI glue (one 45k-line unit) at -O1: hours less on CI, the audio code keeps -O2
 +        set_source_files_properties(src/Main.cpp PROPERTIES COMPILE_OPTIONS "-O1")
++        # the Simulator test runs with the 1 MB main-thread stack of a device (a Simulator app is a Mac process: 8 MB)
++        if(CMAKE_OSX_SYSROOT MATCHES "simulator")
++            target_link_options(LYNX PRIVATE "LINKER:-stack_size,0x100000")
++        endif()
 +        target_link_libraries(LYNX PRIVATE "-framework QuartzCore" "-framework AVFoundation" "-framework CoreMedia"
 +                              "-framework CoreVideo" "-framework AudioToolbox" "-framework CoreFoundation")
      elseif(APPLE)
          target_compile_definitions(LYNX PRIVATE JUCE_PLUGINHOST_AU=1)
          # the system's video decoder (round 174d, ui/VideoMediaMac.mm; manual retain / release)
-@@ -1005,7 +1035,7 @@ if(LYNX_BUILD_APP)
+@@ -1005,7 +1039,7 @@ if(LYNX_BUILD_APP)
      # LTO for the shipped app; the Tests workflow builds without it (round speed185a: the LTO link was 7 of the 8.5
      # minutes of a cached CI App build). -DLYNX_LTO=OFF
      option(LYNX_LTO "Link the app with link-time optimisation" ON)
@@ -100,7 +104,7 @@ index a19380e..7b963c6 100644
          // juce::detail::dispatchNextMessageOnSystemQueue exists only in JUCE's Linux and Windows message loops)
          log << "skipped on macOS (the selftest has no message pump there)\n";
 diff --git a/src/Main.cpp b/src/Main.cpp
-index f2f8c6d..441315b 100644
+index f2f8c6d..5edd41a 100644
 --- a/src/Main.cpp
 +++ b/src/Main.cpp
 @@ -1,4 +1,5 @@
@@ -154,6 +158,23 @@ index f2f8c6d..441315b 100644
              toFront (true);
              content->grabKeyboardFocus();
              // issue #62: the detached panels restored with the layout (built before this window was shown): their saved
+@@ -44803,4 +44823,16 @@ private:
+     int openTimeIdleSeconds = 10;
+ };
+ 
++#if JUCE_IOS
++// LYNX for iOS: the app runs on a 64 MB stack of its own (still the main thread). LYNX's UI code needs more than the
++// 1 MB main-thread stack of iOS (macOS links it with 32 MB; the Simulator, a Mac process, has 8 MB and so started fine)
++JUCE_CREATE_APPLICATION_DEFINE (LynxApplication)
++int main (int argc, char* argv[])
++{
++    juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
++    juce::JUCEApplicationBase::iOSCustomDelegate = juce_GetIOSCustomDelegateClass();
++    return lynx::ios::runOnLargeStack ([argc, argv] { return juce::JUCEApplicationBase::main (argc, (const char**) argv); });
++}
++#else
+ START_JUCE_APPLICATION (LynxApplication)
++#endif
 diff --git a/src/MenuWindows190skCheck.inc b/src/MenuWindows190skCheck.inc
 index b223f4f..c3988e9 100644
 --- a/src/MenuWindows190skCheck.inc
@@ -212,15 +233,16 @@ index c98a613..7638434 100644
      {
 diff --git a/src/platform/IosSupport.cpp b/src/platform/IosSupport.cpp
 new file mode 100644
-index 0000000..e739635
+index 0000000..ea18375
 --- /dev/null
 +++ b/src/platform/IosSupport.cpp
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,294 @@
 +#include "platform/IosSupport.h"
 +
 +#include <juce_gui_basics/juce_gui_basics.h>
 +
 +#include <algorithm>
++#include <cstdint>
 +#include <cctype>
 +#include <vector>
 +
@@ -234,6 +256,7 @@ index 0000000..e739635
 + #include <execinfo.h>
 + #include <fcntl.h>
 + #include <unistd.h>
++ #include <sys/mman.h>
 +#endif
 +
 +#if JUCE_IOS
@@ -436,6 +459,41 @@ index 0000000..e739635
 +}
 +} // namespace
 +
++namespace
++{
++std::function<int()>* stackBody = nullptr;
++int stackResult = 0;
++void lynxRunStackBody() { stackResult = (*stackBody)(); }
++} // namespace
++
++int runOnLargeStack (std::function<int()> body)
++{
++   #if JUCE_IOS && defined(__aarch64__)
++    constexpr std::size_t size = (std::size_t) 64 << 20, guard = 64 * 1024;
++    void* memory = ::mmap (nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
++    if (memory == MAP_FAILED)
++        return body();
++    ::mprotect (memory, guard, PROT_NONE); // (an overflow faults instead of writing past the end)
++    stackBody = &body;
++    auto top = (std::uintptr_t) memory + size;
++    top &= ~(std::uintptr_t) 15;
++    void (*entry)() = &lynxRunStackBody;
++    // switch sp to the new stack, call, switch back (x19 keeps the old sp: callee-saved, so the call preserves it)
++    asm volatile ("mov x19, sp\n"
++                  "mov sp, %0\n"
++                  "blr %1\n"
++                  "mov sp, x19\n"
++                  :
++                  : "r"(top), "r"(entry)
++                  : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16",
++                    "x17", "x19", "x30", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21",
++                    "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory");
++    return stackResult;
++   #else
++    return body();
++   #endif
++}
++
 +void applyFitScale()
 +{
 +   #if JUCE_IOS
@@ -475,10 +533,10 @@ index 0000000..e739635
 +} // namespace lynx::ios
 diff --git a/src/platform/IosSupport.h b/src/platform/IosSupport.h
 new file mode 100644
-index 0000000..c06507d
+index 0000000..68a11c4
 --- /dev/null
 +++ b/src/platform/IosSupport.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,26 @@
 +#pragma once
 +
 +// LYNX for iOS (lynx-ios port): the parts of the iPhone / iPad build that have no desktop counterpart.
@@ -490,12 +548,16 @@ index 0000000..c06507d
 +//   EQUO, 7 Band EQ...; "Fruity Delay 3" lists that one). The folder is made on first use with the default set.
 +//   Elsewhere (desktop builds) every plugin is listed, as before.
 +
++#include <functional>
 +#include <string>
 +
 +namespace lynx::ios
 +{
 +// true in the iOS build
 +bool active() noexcept;
++// Runs `body` on a large stack of its own (64 MB) on the calling thread and returns its result (iOS arm64; elsewhere
++// it simply calls it). For main(): UIKit's main thread keeps being the main thread, with room for LYNX's deep frames.
++int runOnLargeStack (std::function<int()> body);
 +// sets the global zoom described above (iOS only; a no-op elsewhere)
 +void applyFitScale();
 +// whether a built-in plugin of this English name is listed (always true outside iOS)
@@ -562,6 +624,50 @@ index 5aeda42..3031839 100644
              const auto flEngine = natives::effectEngine (kind) != nullptr;
              out.push_back ({ std::string ("lynx:fx:") + effectInfo (kind).name, addableEffectName (kind),
                               flEngine ? tr ("built-in FL engine") : tr ("built-in"), flEngine ? 1 : 0,
+diff --git a/src/ui/Updater.cpp b/src/ui/Updater.cpp
+index 44b4a8b..f8db377 100644
+--- a/src/ui/Updater.cpp
++++ b/src/ui/Updater.cpp
+@@ -896,7 +896,14 @@ update::Flavour flavour()
+     return f;
+ }
+ 
+-bool offered() { return update::checksForUpdates (flavour()); }
++bool offered()
++{
++   #if JUCE_IOS
++    return true; // (LYNX for iOS: Help › Check for updates... reinstalls the newest build through LiveContainer)
++   #else
++    return update::checksForUpdates (flavour());
++   #endif
++}
+ 
+ bool automatic() { return loadSettings().automatic; }
+ 
+@@ -914,6 +921,9 @@ void setHost (Host host) { controller().host = std::move (host); }
+ 
+ void startAutomaticCheck()
+ {
++   #if JUCE_IOS
++    return; // (LYNX for iOS: LYNX's own update server has desktop builds only)
++   #endif
+     if (offline::enabled()) // no network at all, not even the quiet check
+         return;
+     // round 190gh (B2), tests: LYNX_TEST_MODE + LYNX_UPDATE_URL + LYNX_UPDATE_GO_BACK=1 go back at start, without asking
+@@ -936,6 +946,13 @@ void startAutomaticCheck()
+ 
+ void checkNow()
+ {
++   #if JUCE_IOS
++    // LYNX for iOS: LiveContainer installs the newest build from the fixed release link (and keeps the app's Documents)
++    const juce::String ipa = "https://github.com/Amoo71/Apk/releases/download/lynx-ios-latest/LYNX-iOS.ipa";
++    if (! juce::URL ("livecontainer://install?url=" + juce::URL::addEscapeChars (ipa, true)).launchInDefaultBrowser())
++        juce::URL (ipa).launchInDefaultBrowser();
++    return;
++   #endif
+     if (! offered())
+         return;
+     if (offline::enabled())
 diff --git a/src/ui/VisualGl.cpp b/src/ui/VisualGl.cpp
 index b8f8b24..22d3510 100644
 --- a/src/ui/VisualGl.cpp

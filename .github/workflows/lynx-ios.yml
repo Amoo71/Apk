@@ -157,6 +157,16 @@ jobs:
           echo "=== system crash reports"
           for r in $(ls -t ~/Library/Logs/DiagnosticReports/*LYNX* 2>/dev/null | head -2); do echo "--- $r"; head -120 "$r"; done
 
+      - name: Publish Simulator screenshot
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f out/screen.png ]] && gh release view lynx-ios-latest > /dev/null 2>&1; then
+            cp out/screen.png out/simulator-screen.png
+            gh release upload lynx-ios-latest out/simulator-screen.png --clobber
+          fi
+
       - name: Upload Simulator results
         if: always()
         uses: actions/upload-artifact@v4
