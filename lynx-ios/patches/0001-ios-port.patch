@@ -180,6 +180,23 @@ index f26eda2..8994829 100644
          // (rollup 0.1.33 step 6: as 190sk's checks; the selftest has no message pump on macOS, and
          // juce::detail::dispatchNextMessageOnSystemQueue exists only in JUCE's Linux and Windows message loops)
          log << "skipped on macOS (the selftest has no message pump there)\n";
+diff --git a/src/engine/JsfxFormat.cpp b/src/engine/JsfxFormat.cpp
+index c98a613..7638434 100644
+--- a/src/engine/JsfxFormat.cpp
++++ b/src/engine/JsfxFormat.cpp
+@@ -883,6 +883,12 @@ void JsfxPluginFormat::createPluginInstance (const juce::PluginDescription& d, d
+         ysfx_set_import_root (config.get(), root.getFullPathName().toRawUTF8());
+         ysfx_set_data_root (config.get(), root.getChildFile ("Data").getFullPathName().toRawUTF8());
+     }
++   #if JUCE_IOS
++    // LYNX for iOS: EEL2 compiles to machine code, and iOS does not let an app make its own code executable (no JIT):
++    // the script is not run (its slot stays empty) instead of faulting on its first block
++    callback (nullptr, "JSFX " + d.name + ": JSFX scripts are not available on iOS");
++    return;
++   #endif
+     FxPtr fx (ysfx_new (config.get()));
+     if (! ysfx_load_file (fx.get(), file.getFullPathName().toRawUTF8(), 0) || ! ysfx_compile (fx.get(), ysfx_compile_no_gfx))
+     {
 diff --git a/src/platform/IosSupport.cpp b/src/platform/IosSupport.cpp
 new file mode 100644
 index 0000000..b3e5801

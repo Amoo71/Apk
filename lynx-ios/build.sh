@@ -9,6 +9,8 @@ work="${WORK_DIR:-$PWD/work}"
 config="${LYNX_CONFIG:-Release}"
 commit="$(tr -d '[:space:]' < "$here/LYNX_COMMIT")"
 mkdir -p "$out" "$work"
+out="$(cd "$out" && pwd)"   # absolute: the packaging step runs in $work
+work="$(cd "$work" && pwd)"
 
 # 1. LYNX's sources at the pinned commit, with the iOS patches
 if [[ ! -d "$work/lynx/.git" ]]; then
