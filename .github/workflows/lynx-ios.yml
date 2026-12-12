@@ -1,0 +1,84 @@
+# LYNX SHARE for iOS: builds an unsigned .ipa (for LiveContainer, AltStore, Sideloadly) from LYNX's sources at
+# lynx-ios/LYNX_COMMIT with the patches in lynx-ios/patches.
+name: Build LYNX iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      config:
+        description: 'Xcode configuration'
+        type: choice
+        options: [Release, Debug]
+        default: Release
+  push:
+    paths:
+      - 'lynx-ios/**'
+      - '.github/workflows/lynx-ios.yml'
+
+concurrency:
+  group: lynx-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 340
+    env:
+      LYNX_CONFIG: ${{ inputs.config || 'Release' }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 4G
+      CCACHE_SLOPPINESS: clang_index_store,include_file_ctime,include_file_mtime,file_macro,time_macros,modules
+      CCACHE_COMPILERCHECK: content
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          brew install ccache || true
+          xcodebuild -version
+          cmake --version
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: lynx-ios-ccache-${{ hashFiles('lynx-ios/LYNX_COMMIT') }}-${{ github.run_id }}
+          restore-keys: |
+            lynx-ios-ccache-${{ hashFiles('lynx-ios/LYNX_COMMIT') }}-
+            lynx-ios-ccache-
+
+      - name: Build
+        run: ./lynx-ios/build.sh "$PWD/out"
+
+      - name: Cache statistics
+        if: always()
+        run: ccache -s || true
+
+      # saved after failed builds too: the next run compiles only what changed
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: lynx-ios-ccache-${{ hashFiles('lynx-ios/LYNX_COMMIT') }}-${{ github.run_id }}
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lynx-ios-build-log
+          path: |
+            out/build.log
+            out/errors.txt
+          if-no-files-found: ignore
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LYNX-iOS-ipa
+          path: out/LYNX-iOS.ipa
