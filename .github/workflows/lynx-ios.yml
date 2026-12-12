@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write # (the IPA goes to the "lynx-ios-latest" release)
 
 jobs:
   ipa:
@@ -82,3 +82,17 @@ jobs:
         with:
           name: LYNX-iOS-ipa
           path: out/LYNX-iOS.ipa
+
+      # a stable download link: the newest IPA as the asset of the pre-release "lynx-ios-latest"
+      - name: Publish IPA as release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=lynx-ios-latest
+          notes="LYNX SHARE für iOS, unsigniert (LiveContainer / AltStore / Sideloadly). Gebaut aus ${GITHUB_SHA::7} (Lynx $(cut -c1-7 lynx-ios/LYNX_COMMIT))."
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release edit "$tag" --notes "$notes" --prerelease
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "LYNX iOS (neuester Build)" --notes "$notes" --prerelease
+          fi
+          gh release upload "$tag" out/LYNX-iOS.ipa --clobber
