@@ -414,3 +414,22 @@ index b8f8b24..22d3510 100644
          glBindFramebuffer (GL_FRAMEBUFFER, context->getFrameBufferID());
          const auto stride = (std::size_t) w * 4;
          for (int y = 0; y < h; ++y) // GL's first row is the bottom one
+diff --git a/third_party/ysfx/thirdparty/WDL/source/WDL/eel2/nseel-compiler.c b/third_party/ysfx/thirdparty/WDL/source/WDL/eel2/nseel-compiler.c
+index 5dee9a7..a57ccf4 100644
+--- a/third_party/ysfx/thirdparty/WDL/source/WDL/eel2/nseel-compiler.c
++++ b/third_party/ysfx/thirdparty/WDL/source/WDL/eel2/nseel-compiler.c
+@@ -37,6 +37,14 @@
+ #include <sys/mman.h>
+ #include <stdint.h>
+ #include <unistd.h>
++// LYNX for iOS: no __clear_cache in the iOS runtime; the system call does the same (JIT itself is not allowed there)
++#if defined(__APPLE__) && defined(__aarch64__)
++  #include <TargetConditionals.h>
++  #if TARGET_OS_IPHONE
++    #include <libkern/OSCacheControl.h>
++    #define __clear_cache(b,e) sys_icache_invalidate((void*)(b),(size_t)((char*)(e)-(char*)(b)))
++  #endif
++#endif
+ #endif
+ 
+ #ifdef __APPLE__
