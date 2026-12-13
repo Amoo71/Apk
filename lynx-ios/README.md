@@ -17,16 +17,29 @@ deren Name ein Wort enthält, das mit dem Dateinamen beginnt (die Endung zählt 
 - `Fruity Delay 3.txt` → nur Fruity Delay 3
 - Datei löschen → Plugins wieder ausgeblendet
 
-Standardmäßig angelegt: EQ, Reverb, Reeverb, LuxeVerb, Blood Overdrive, Bass Boost, Filter, Philter, Fast LP, 3x Osc,
-Osc, Sampler. Änderungen gelten beim nächsten Öffnen eines Plugin-Menüs.
+Standardmäßig liegt dort `Alle.txt`: damit sind **alle** eingebauten Plugins sichtbar. Wer nur eine Auswahl will,
+löscht `Alle.txt` und legt Dateien wie oben an. Änderungen gelten beim nächsten Öffnen eines Plugin-Menüs.
 
 ## Touch-Steuerung
 
 - **Overlay** (rechts, Glas-Look, auf iOS 26+ Liquid Glass): am Griff oben verschieben, an den Rand ziehen oder antippen
-  zum Einklappen. Knöpfe: *Navi* (nur schieben/zoomen, nichts bearbeiten), Werkzeuge (Zeichnen, Malen, Auswahl,
-  Löschen, Schneiden, Stumm), Play, Zurück/Vor, Kopieren/Einfügen/Duplizieren, Shift/Strg/Alt zum Festhalten,
-  Fenster (Playlist, Rack, Piano, Mixer, Browser).
+  zum Einklappen. Knöpfe: *Navi* (nur schieben/zoomen, nichts bearbeiten), *Schieben* (Clips/Noten verschieben, leere Fläche
+  scrollt), Werkzeuge (Zeichnen, Malen, Auswahl,
+  Löschen, Schneiden, Stumm, Anhören), Play, Zurück/Vor, Kopieren/Einfügen/Duplizieren, Shift/Strg/Alt zum Festhalten,
+  Fenster (Playlist, Rack, Piano, Mixer, Browser), *MCP* (zeigt die MCP-Adresse).
 - **Gesten** in Playlist und Piano Roll: gedrückt halten = Rechtsklick-Menü, zwei Finger = schieben, Pinch = zoomen.
+
+## MCP (Claude steuert LYNX)
+
+Die App startet einen MCP-Server (Streamable HTTP) auf Port 8765. Die Adressen samt geheimem Token stehen in
+`Dokumente/mcp.txt` und hinter dem Overlay-Knopf *MCP*:
+
+- auf dem Gerät: `http://127.0.0.1:8765/mcp/<token>`
+- im WLAN / über LocalDevVPN: `http://<IP des iPhones>:8765/mcp/<token>`
+
+Diese Adresse als MCP-Server (Typ HTTP) im Client eintragen. Werkzeuge: `lynx_guide` (Anleitung), `lynx_api`
+(Patterns, Noten, Kanäle, Mixer, Effekte, Playlist, Transport, Rückgängig), `lynx_screenshot`, `lynx_tap`,
+`lynx_drag`, `lynx_key`. Die Adresse nicht weitergeben: wer sie hat, kann LYNX steuern.
 
 ## Update
 

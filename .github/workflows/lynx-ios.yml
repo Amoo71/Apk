@@ -153,6 +153,17 @@ jobs:
           for f in "$data/Documents/lynx-boot.log" "$data/Documents/lynx-crash.log" "$data/Documents/LYNX Settings/startup.log"; do
             echo "=== $f"; cat "$f" 2>/dev/null || echo "(none)"
           done
+          echo "=== MCP smoke test"
+          url="$(grep -o 'http://127.0.0.1:[0-9]*/mcp/[A-Za-z0-9]*' "$data/Documents/mcp.txt" 2>/dev/null | head -1)"
+          if [[ -n "$url" ]]; then
+            for body in '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+                        '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+                        '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lynx_api","arguments":{"op":"status"}}}'; do
+              curl -s -m 20 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$body" "$url" | head -c 1500; echo
+            done
+          else
+            echo "(no mcp.txt)"
+          fi
           echo "=== console (last 80 lines)"; tail -80 out/console.txt || true
           echo "=== system crash reports"
           for r in $(ls -t ~/Library/Logs/DiagnosticReports/*LYNX* 2>/dev/null | head -2); do echo "--- $r"; head -120 "$r"; done

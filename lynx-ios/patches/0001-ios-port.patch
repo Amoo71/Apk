@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 2a67883..02f49e6 100644
+index 2a67883..cf451e5 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -5,6 +5,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
@@ -64,7 +64,7 @@ index 2a67883..02f49e6 100644
          # MP3 is read by LYNX (src/engine/Mp3Format, minimp3; round 157b), not by JUCE's MP3AudioFormat
          JUCE_USE_MP3AUDIOFORMAT=0
          JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LYNX,JUCE_PRODUCT_NAME>"
-@@ -943,6 +967,20 @@ if(LYNX_BUILD_APP)
+@@ -943,6 +967,26 @@ if(LYNX_BUILD_APP)
          target_link_libraries(LYNX PRIVATE ws2_32 iphlpapi) # Ableton Link's sockets and network interfaces (round 190gl)
          # the system's video decoder (round 174d) and AAC encoder (M4A export, engine/AacEncoderWindows.cpp)
          target_link_libraries(LYNX PRIVATE mfplat mfreadwrite mfuuid propsys)
@@ -74,6 +74,12 @@ index 2a67883..02f49e6 100644
 +        target_sources(LYNX PRIVATE src/platform/IosOverlay.mm)
 +        set_source_files_properties(src/platform/IosOverlay.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 +        target_link_libraries(LYNX PRIVATE "-framework UIKit")
++        # the MCP server (platform/McpServer.h), with LYNX Remote Control's guide built in
++        target_sources(LYNX PRIVATE src/platform/McpServer.cpp)
++        file(READ "${CMAKE_CURRENT_SOURCE_DIR}/docs/REMOTE_CONTROL.md" LYNX_MCP_DOC)
++        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/mcpdoc/lynx_mcp_doc.h"
++             "#pragma once\nstatic const char* const lynxMcpRemoteControlDoc = R\"lynxdoc(${LYNX_MCP_DOC})lynxdoc\";\n")
++        target_include_directories(LYNX PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mcpdoc")
 +        # the UI glue (one 45k-line unit) at -O1: hours less on CI, the audio code keeps -O2
 +        set_source_files_properties(src/Main.cpp PROPERTIES COMPILE_OPTIONS "-O1")
 +        # the Simulator test runs with the 1 MB main-thread stack of a device (a Simulator app is a Mac process: 8 MB)
@@ -85,7 +91,7 @@ index 2a67883..02f49e6 100644
      elseif(APPLE)
          target_compile_definitions(LYNX PRIVATE JUCE_PLUGINHOST_AU=1)
          # the system's video decoder (round 174d, ui/VideoMediaMac.mm; manual retain / release)
-@@ -1005,7 +1043,7 @@ if(LYNX_BUILD_APP)
+@@ -1005,7 +1049,7 @@ if(LYNX_BUILD_APP)
      # LTO for the shipped app; the Tests workflow builds without it (round speed185a: the LTO link was 7 of the 8.5
      # minutes of a cached CI App build). -DLYNX_LTO=OFF
      option(LYNX_LTO "Link the app with link-time optimisation" ON)
@@ -235,6 +241,71 @@ index c98a613..7638434 100644
      FxPtr fx (ysfx_new (config.get()));
      if (! ysfx_load_file (fx.get(), file.getFullPathName().toRawUTF8(), 0) || ! ysfx_compile (fx.get(), ysfx_compile_no_gfx))
      {
+diff --git a/src/engine/RemoteControl.cpp b/src/engine/RemoteControl.cpp
+index ac00066..bdae65f 100644
+--- a/src/engine/RemoteControl.cpp
++++ b/src/engine/RemoteControl.cpp
+@@ -433,10 +433,19 @@ struct RemoteControl::Impl final : juce::Thread
+             { "protocol", protocol }, { "host", "127.0.0.1" }, { "port", listener.getBoundPort() },
+             { "token", token }, { "pid", pid }, { "appVersion", JUCE_APPLICATION_VERSION_STRING } }), true));
+         startThread();
++        live().store (this);
++    }
++
++    static std::atomic<Impl*>& live()
++    {
++        static std::atomic<Impl*> current { nullptr };
++        return current;
+     }
+ 
+     ~Impl() override
+     {
++        Impl* self = this;
++        live().compare_exchange_strong (self, nullptr);
+         state->active = false;
+         signalThreadShouldExit();
+         stopThread (3500);
+@@ -641,6 +650,24 @@ struct RemoteControl::Impl final : juce::Thread
+ RemoteControl::RemoteControl (std::unique_ptr<Impl> value) : impl (std::move (value)) {}
+ RemoteControl::~RemoteControl() = default;
+ 
++juce::var RemoteControl::call (const juce::String& operation, const juce::var& args)
++{
++    auto* impl = Impl::live().load();
++    if (impl == nullptr)
++    {
++        auto* error = new juce::DynamicObject();
++        error->setProperty ("ok", false);
++        error->setProperty ("error", "LYNX Remote Control is off");
++        error->setProperty ("code", "failed");
++        return juce::var (error);
++    }
++    auto* request = new juce::DynamicObject();
++    request->setProperty ("op", operation);
++    request->setProperty ("args", args.getDynamicObject() != nullptr ? args : juce::var (new juce::DynamicObject()));
++    const auto line = juce::JSON::toString (juce::var (request), true).toStdString();
++    return impl->request (line);
++}
++
+ bool RemoteControl::active() const noexcept { return impl != nullptr && impl->state->active.load(); }
+ juce::File RemoteControl::discoveryFile() const { return impl != nullptr ? impl->discovery : juce::File(); }
+ 
+diff --git a/src/engine/RemoteControl.h b/src/engine/RemoteControl.h
+index a353b62..bb222f2 100644
+--- a/src/engine/RemoteControl.h
++++ b/src/engine/RemoteControl.h
+@@ -24,6 +24,11 @@ public:
+     using Extension = std::function<juce::var (const juce::String& op, const juce::var& args)>;
+     static void setExtension (juce::StringArray operations, Extension handler);
+ 
++    // LYNX for iOS (the MCP bridge, platform/McpServer.h): one operation `{op, args}` through the running listener's own
++    // dispatcher, as an authenticated connection would send it. Never on the message thread (it waits for it). Returns
++    // the response object ({"ok":...}), or an error when Remote Control is off.
++    static juce::var call (const juce::String& operation, const juce::var& args);
++
+ private:
+     struct Impl;
+     explicit RemoteControl (std::unique_ptr<Impl>);
 diff --git a/src/platform/IosOverlay.h b/src/platform/IosOverlay.h
 new file mode 100644
 index 0000000..7cfddd2
@@ -513,13 +584,14 @@ index 0000000..9cc56de
 +} // namespace lynx::ios::overlay
 diff --git a/src/platform/IosSupport.cpp b/src/platform/IosSupport.cpp
 new file mode 100644
-index 0000000..07052a9
+index 0000000..251089a
 --- /dev/null
 +++ b/src/platform/IosSupport.cpp
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,472 @@
 +#include "platform/IosSupport.h"
 +#include "platform/IosOverlay.h"
 +#include "ui/TouchInput.h"
++#include "platform/McpServer.h"
 +
 +#include <juce_gui_basics/juce_gui_basics.h>
 +
@@ -639,6 +711,8 @@ index 0000000..07052a9
 +{
 +    Boot()
 +    {
++        // LYNX Remote Control (the MCP server's engine side) is on in this build; it listens on loopback only
++        ::setenv ("LYNX_CONTROL_ENABLED", "1", 1);
 +        const char* home = std::getenv ("HOME");
 +        if (home == nullptr)
 +            return;
@@ -701,9 +775,15 @@ index 0000000..07052a9
 +    return out;
 +}
 +
-+// the plugins the user asked for: EQs, reverbs, Blood Overdrive, Bass Boost, all filters, 3x Osc (+ the Sampler)
-+const char* const defaults[] = { "EQ", "Reverb", "Reeverb", "LuxeVerb", "Blood Overdrive", "Bass Boost", "Filter", "Philter",
-+                                 "Fast LP", "3x Osc", "Osc", "Sampler" };
++// every built-in plugin by default; "Alle.txt" (or "All.txt") stands for all of them
++const char* const defaults[] = { "Alle" };
++const std::string everything = "\x01all";
++
++const juce::String readme =
++    "Plugins for LYNX iOS\n\n\"Alle.txt\" lists every built-in plugin. Delete it to list only the plugins named by the "
++    "other files here: each file enables the built-in plugins whose name has a word starting with the file's name (without "
++    "the extension).\nExamples: \"Delay.txt\" enables every delay, \"Fruity Delay 3.txt\" only that one, \"EQ.txt\" every EQ.\n"
++    "Files whose name starts with \"_\" are ignored. Changes show the next time a plugin menu opens.\n";
 +
 +std::vector<std::string> patterns()
 +{
@@ -714,26 +794,28 @@ index 0000000..07052a9
 +        {
 +            for (const auto* name : defaults)
 +                folder.getChildFile (juce::String (name) + ".txt").create();
-+            folder.getChildFile ("_README.md")
-+                .replaceWithText ("Plugins for LYNX iOS\n\nEvery file in this folder enables the built-in plugins whose name has a word "
-+                                  "starting with the file's name (without the extension).\nExamples: \"Delay.txt\" enables every delay, "
-+                                  "\"Fruity Delay 3.txt\" only that one. Delete a file to hide those plugins again.\n"
-+                                  "Files whose name starts with \"_\" are ignored. Changes show the next time a plugin menu opens.\n");
 +        }
 +        else
 +        {
-+            std::vector<std::string> out;
-+            for (const auto* name : defaults)
-+                out.push_back (words (name));
-+            return out;
++            return { everything };
 +        }
 +    }
++    // folders made by the first builds (a short list): all plugins once, by adding Alle.txt
++    if (const auto marker = folder.getChildFile ("_v2"); ! marker.exists())
++    {
++        marker.create();
++        folder.getChildFile ("Alle.txt").create();
++    }
++    if (const auto r = folder.getChildFile ("_README.md"); r.loadFileAsString() != readme)
++        r.replaceWithText (readme);
 +    std::vector<std::string> out;
 +    for (const auto& f : folder.findChildFiles (juce::File::findFilesAndDirectories, false))
 +    {
 +        const auto name = f.getFileNameWithoutExtension();
 +        if (name.isEmpty() || name.startsWithChar ('_') || name.startsWithChar ('.'))
 +            continue;
++        if (name.equalsIgnoreCase ("alle") || name.equalsIgnoreCase ("all") || name == "*")
++            return { everything };
 +        if (const auto w = words (name.toStdString()); w.size() > 1)
 +            out.push_back (w);
 +    }
@@ -777,10 +859,8 @@ index 0000000..07052a9
 +}
 +
 +#if JUCE_IOS
-+namespace
-+{
 +// a key press as the hardware keyboard would send it, to the focused component (else the main window)
-+void sendKey (int keyCode, int mods, juce::juce_wchar text = 0)
++void sendKey (int keyCode, int mods, juce::juce_wchar text)
 +{
 +    juce::Component* target = juce::Component::getCurrentlyFocusedComponent();
 +    if (target == nullptr || target->getPeer() == nullptr)
@@ -794,6 +874,9 @@ index 0000000..07052a9
 +        if (auto* peer = target->getPeer())
 +            peer->handleKeyPress (juce::KeyPress (keyCode, juce::ModifierKeys (mods), text));
 +}
++
++namespace
++{
 +
 +// Shift / Ctrl (FL's Ctrl: Cmd on Apple systems) / Alt held for the next touches until switched off again
 +int sticky = 0;
@@ -845,19 +928,46 @@ index 0000000..07052a9
 +    ui::touchmode::asked() = true;
 +    static StickyKeeper keeper;
 +    keeper.startTimer (150);
++    // the window stays inside the safe area (Dynamic Island / notch / home bar), also after the phone is turned
++    struct SafeAreaKeeper final : juce::Timer
++    {
++        void timerCallback() override
++        {
++            if (auto* w = mainWindow())
++                if (const auto b = safeBounds(); ! b.isEmpty() && w->getBounds() != b)
++                    w->setBounds (b);
++        }
++    };
++    static SafeAreaKeeper safeKeeper;
++    safeKeeper.timerCallback();
++    safeKeeper.startTimer (500);
++    mcp::start();
 +
 +    using juce::KeyPress;
 +    constexpr int cmd = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier;
 +    const auto key = [] (int code, int mods = 0, juce::juce_wchar text = 0) { return [=] { sendKey (code, mods, text); }; };
 +    std::vector<overlay::Button> list {
-+        { "hand.draw", "Navi", true, [] { ui::touchmode::navigateOnly() = ! ui::touchmode::navigateOnly(); },
++        { "hand.draw", "Navi", true,
++          [] {
++              ui::touchmode::navigateOnly() = ! ui::touchmode::navigateOnly();
++              ui::touchmode::moveOnly() = false;
++          },
 +          [] { return ui::touchmode::navigateOnly(); } },
++        { "arrow.up.and.down.and.arrow.left.and.right", "Schieben", true,
++          [] {
++              ui::touchmode::moveOnly() = ! ui::touchmode::moveOnly();
++              ui::touchmode::navigateOnly() = false;
++              if (ui::touchmode::moveOnly())
++                  sendKey ('P', 0, 'p'); // (the Draw tool moves what it is dragged on)
++          },
++          [] { return ui::touchmode::moveOnly(); } },
 +        { "pencil", "Zeichnen", false, key ('P', 0, 'p'), {} },
 +        { "paintbrush", "Malen", false, key ('B', 0, 'b'), {} },
 +        { "rectangle.dashed", "Auswahl", false, key ('E', 0, 'e'), {} },
 +        { "trash", "L\u00f6schen", false, key ('D', 0, 'd'), {} },
 +        { "scissors", "Schneiden", false, key ('C', 0, 'c'), {} },
 +        { "speaker.slash", "Stumm", false, key ('T', 0, 't'), {} },
++        { "ear", "Anh\u00f6ren", false, key ('Y', 0, 'y'), {} },
 +        { "playpause.fill", "Play", false, key (KeyPress::spaceKey, 0, ' '), {} },
 +        { "arrow.uturn.backward", "Zur\u00fcck", false, key ('Z', cmd, 'z'), {} },
 +        { "arrow.uturn.forward", "Vor", false, key ('Z', cmd | shift, 'z'), {} },
@@ -875,11 +985,34 @@ index 0000000..07052a9
 +        { "pianokeys", "Piano", false, key (KeyPress::F7Key), {} },
 +        { "slider.vertical.3", "Mixer", false, key (KeyPress::F9Key), {} },
 +        { "sidebar.left", "Browser", false, key (KeyPress::F8Key, juce::ModifierKeys::altModifier), {} },
++        { "network", "MCP", false,
++          [] {
++              const auto info = documents().getChildFile ("mcp.txt").loadFileAsString();
++              juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "MCP",
++                                                      info.isNotEmpty() ? info : juce::String ("MCP server is starting..."));
++          },
++          {} },
 +    };
 +    overlay::show (window->getPeer()->getNativeHandle(), std::move (list));
 +}
 +} // namespace
 +#endif
++
++juce::Rectangle<int> safeArea (const juce::Displays::Display& d)
++{
++    // the island / notch sits left or right depending on how the phone is turned: keep the same margin on both sides
++    // so turning it never cuts anything off
++    const auto side = juce::jmax (d.safeAreaInsets.getLeft(), d.safeAreaInsets.getRight());
++    return d.totalArea.withTrimmedLeft (side).withTrimmedRight (side)
++                      .withTrimmedTop (d.safeAreaInsets.getTop()).withTrimmedBottom (d.safeAreaInsets.getBottom());
++}
++
++juce::Rectangle<int> safeBounds()
++{
++    if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
++        return safeArea (*display);
++    return {};
++}
 +
 +void applyFitScale()
 +{
@@ -895,7 +1028,7 @@ index 0000000..07052a9
 +        scale = 1.0f;
 +        if (const auto* display = desktop.getDisplays().getPrimaryDisplay())
 +        {
-+            const auto area = display->totalArea; // in points at zoom 1
++            const auto area = safeArea (*display); // in points at zoom 1, without the notch / Dynamic Island / home bar
 +            const auto w = (float) juce::jmax (area.getWidth(), area.getHeight());
 +            const auto h = (float) juce::jmin (area.getWidth(), area.getHeight());
 +            scale = juce::jmin (1.0f, w / 1280.0f, h / 720.0f);
@@ -909,8 +1042,16 @@ index 0000000..07052a9
 +{
 +   #if JUCE_IOS
 +    const auto n = words (name);
-+    for (const auto& p : patterns())
-+        if (n.find (p) != std::string::npos)
++    // the folder is read at most once a second (a plugin menu asks for every plugin it has)
++    static std::vector<std::string> cached;
++    static juce::uint32 readAt = 0;
++    if (const auto now = juce::Time::getMillisecondCounter(); readAt == 0 || now - readAt > 1000)
++    {
++        cached = patterns();
++        readAt = now == 0 ? 1 : now;
++    }
++    for (const auto& p : cached)
++        if (p == everything || n.find (p) != std::string::npos)
 +            return true;
 +    return false;
 +   #else
@@ -921,21 +1062,22 @@ index 0000000..07052a9
 +} // namespace lynx::ios
 diff --git a/src/platform/IosSupport.h b/src/platform/IosSupport.h
 new file mode 100644
-index 0000000..68a11c4
+index 0000000..523e558
 --- /dev/null
 +++ b/src/platform/IosSupport.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,31 @@
 +#pragma once
 +
 +// LYNX for iOS (lynx-ios port): the parts of the iPhone / iPad build that have no desktop counterpart.
 +//
 +// - The desktop layout is shown whole on the small landscape screen: a global zoom that fits LYNX's design size
 +//   (1280 x 720) into the display, or the percentage written in Documents/zoom.txt (e.g. "60").
-+// - The plugin lists show only the plugins enabled by files in Documents/Plugins: every file's name (without its
++// - The plugin lists show the plugins enabled by files in Documents/Plugins ("Alle.txt": all of them); every other file's name (without its
 +//   extension) is a pattern, and a plugin is listed when a word of its name starts with it ("EQ" lists Parametric EQ 2,
 +//   EQUO, 7 Band EQ...; "Fruity Delay 3" lists that one). The folder is made on first use with the default set.
 +//   Elsewhere (desktop builds) every plugin is listed, as before.
 +
++#include <juce_gui_basics/juce_gui_basics.h>
 +#include <functional>
 +#include <string>
 +
@@ -948,9 +1090,508 @@ index 0000000..68a11c4
 +int runOnLargeStack (std::function<int()> body);
 +// sets the global zoom described above (iOS only; a no-op elsewhere)
 +void applyFitScale();
++// the screen without the notch / Dynamic Island / home bar, in LYNX's coordinates (iOS; empty elsewhere)
++juce::Rectangle<int> safeBounds();
++// presses a key in the main window as if typed (iOS overlay, MCP)
++void sendKey (int keyCode, int mods, juce::juce_wchar text = 0);
 +// whether a built-in plugin of this English name is listed (always true outside iOS)
 +bool pluginAllowed (const std::string& name);
 +} // namespace lynx::ios
+diff --git a/src/platform/McpServer.cpp b/src/platform/McpServer.cpp
+new file mode 100644
+index 0000000..79bfc5d
+--- /dev/null
++++ b/src/platform/McpServer.cpp
+@@ -0,0 +1,468 @@
++#include "platform/McpServer.h"
++
++#include <juce_gui_basics/juce_gui_basics.h>
++
++#include <atomic>
++#include <functional>
++#include <memory>
++#include <string>
++
++#include "engine/RemoteControl.h"
++#include "platform/IosSupport.h"
++#include "platform/Paths.h"
++
++#if __has_include("lynx_mcp_doc.h")
++ #include "lynx_mcp_doc.h"
++#else
++static const char* const lynxMcpRemoteControlDoc = "(docs/REMOTE_CONTROL.md was not built in)";
++#endif
++
++namespace lynx::mcp
++{
++namespace
++{
++constexpr int port = 8765;
++constexpr const char* protocolVersion = "2025-06-18";
++
++juce::var obj (std::initializer_list<std::pair<const char*, juce::var>> items)
++{
++    auto* o = new juce::DynamicObject();
++    for (const auto& [k, v] : items)
++        o->setProperty (k, v);
++    return juce::var (o);
++}
++
++juce::var arr (std::initializer_list<juce::var> items)
++{
++    juce::Array<juce::var> a;
++    for (const auto& v : items)
++        a.add (v);
++    return juce::var (a);
++}
++
++juce::var textContent (const juce::String& text) { return obj ({ { "type", "text" }, { "text", text } }); }
++
++juce::var toolResult (juce::var content, bool isError = false)
++{
++    juce::Array<juce::var> list;
++    list.add (content);
++    return obj ({ { "content", juce::var (list) }, { "isError", isError } });
++}
++
++// runs `f` on the message thread and waits for it (at most `ms`)
++template <typename F>
++bool onMessageThread (F&& f, int ms = 10000)
++{
++    auto done = std::make_shared<juce::WaitableEvent>();
++    auto fn = std::make_shared<std::function<void()>> (std::forward<F> (f));
++    if (! juce::MessageManager::callAsync ([done, fn] {
++            (*fn)();
++            done->signal();
++        }))
++        return false;
++    return done->wait (ms);
++}
++
++juce::Component* mainWindow()
++{
++    juce::Component* best = nullptr;
++    for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
++        if (auto* c = juce::Desktop::getInstance().getComponent (i); c != nullptr && c->isVisible() && c->getPeer() != nullptr
++                                                                    && dynamic_cast<juce::DocumentWindow*> (c) != nullptr)
++            if (best == nullptr || c->getWidth() * c->getHeight() > best->getWidth() * best->getHeight())
++                best = c;
++    return best;
++}
++
++// the screenshot's scale: its pixels per window unit (taps and drags give screenshot pixels)
++std::atomic<float> shotScale { 1.0f };
++
++juce::var screenshot()
++{
++    juce::String base64, error;
++    int w = 0, h = 0;
++    onMessageThread ([&] {
++        auto* window = mainWindow();
++        if (window == nullptr)
++        {
++            error = "no window";
++            return;
++        }
++        const auto bounds = window->getLocalBounds();
++        const auto scale = juce::jmin (1.0f, 1400.0f / (float) juce::jmax (1, bounds.getWidth()));
++        // (the top-most windows too: menus and dialogs are their own desktop windows)
++        juce::Image image (juce::Image::RGB, juce::jmax (1, juce::roundToInt (bounds.getWidth() * scale)),
++                           juce::jmax (1, juce::roundToInt (bounds.getHeight() * scale)), true);
++        {
++            juce::Graphics g (image);
++            g.addTransform (juce::AffineTransform::scale (scale));
++            window->paintEntireComponent (g, true);
++            const auto origin = window->getScreenPosition();
++            for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
++                if (auto* c = juce::Desktop::getInstance().getComponent (i); c != nullptr && c != window && c->isVisible()
++                                                                            && c->isOnDesktop())
++                {
++                    juce::Graphics::ScopedSaveState save (g);
++                    const auto at = c->getScreenPosition() - origin;
++                    g.setOrigin (at);
++                    c->paintEntireComponent (g, true);
++                }
++        }
++        shotScale = scale;
++        w = image.getWidth();
++        h = image.getHeight();
++        juce::MemoryOutputStream png;
++        juce::PNGImageFormat().writeImageToStream (image, png);
++        base64 = juce::Base64::toBase64 (png.getData(), png.getDataSize());
++    });
++    if (base64.isEmpty())
++        return toolResult (textContent ("Screenshot failed: " + (error.isEmpty() ? juce::String ("timeout") : error)), true);
++    juce::Array<juce::var> content;
++    content.add (obj ({ { "type", "image" }, { "data", base64 }, { "mimeType", "image/png" } }));
++    content.add (textContent ("Screenshot " + juce::String (w) + " x " + juce::String (h)
++                              + " px. lynx_tap / lynx_drag take coordinates in these pixels."));
++    return obj ({ { "content", juce::var (content) }, { "isError", false } });
++}
++
++// a mouse gesture at window coordinates of the last screenshot (its pixels)
++juce::var pointer (const juce::var& args, bool drag)
++{
++    const auto s = juce::jmax (0.01f, shotScale.load());
++    const auto at = [s] (const juce::var& x, const juce::var& y) { return juce::Point<float> ((float) (double) x / s, (float) (double) y / s); };
++    const auto from = at (args["x"], args["y"]);
++    const auto to = drag ? at (args["toX"], args["toY"]) : from;
++    const auto right = (bool) args["right"];
++    const auto mods = (int) args.getProperty ("modifiers", 0);
++    bool ok = false;
++    onMessageThread ([&] {
++        auto* window = mainWindow();
++        auto* peer = window != nullptr ? window->getPeer() : nullptr;
++        if (peer == nullptr)
++            return;
++        using juce::ModifierKeys;
++        const auto button = right ? ModifierKeys::rightButtonModifier : ModifierKeys::leftButtonModifier;
++        auto time = juce::Time::currentTimeMillis();
++        const auto send = [&] (juce::Point<float> p, int flags) {
++            peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, p, ModifierKeys (flags | mods),
++                                    juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation, time++);
++        };
++        send (from, 0);
++        send (from, button);
++        if (drag)
++            for (int i = 1; i <= 12; ++i)
++                send (from + (to - from) * ((float) i / 12.0f), button);
++        send (to, 0);
++        ok = true;
++    });
++    return toolResult (textContent (ok ? "done" : "no window"), ! ok);
++}
++
++juce::var key (const juce::var& args)
++{
++    const auto name = args["key"].toString();
++    int mods = 0;
++    if ((bool) args["ctrl"])
++        mods |= juce::ModifierKeys::commandModifier; // (FL's Ctrl is Cmd on Apple systems)
++    if ((bool) args["shift"])
++        mods |= juce::ModifierKeys::shiftModifier;
++    if ((bool) args["alt"])
++        mods |= juce::ModifierKeys::altModifier;
++    auto press = juce::KeyPress::createFromDescription (name);
++    if (! press.isValid())
++        return toolResult (textContent ("Unknown key: " + name), true);
++    bool ok = false;
++    onMessageThread ([&] {
++        ios::sendKey (press.getKeyCode(), mods | press.getModifiers().getRawFlags(), press.getTextCharacter());
++        ok = true;
++    });
++    return toolResult (textContent (ok ? "pressed " + name : "timeout"), ! ok);
++}
++
++juce::var schema (std::initializer_list<std::pair<const char*, juce::var>> properties, juce::StringArray required = {})
++{
++    auto* props = new juce::DynamicObject();
++    for (const auto& [k, v] : properties)
++        props->setProperty (k, v);
++    juce::Array<juce::var> req;
++    for (const auto& r : required)
++        req.add (r);
++    return obj ({ { "type", "object" }, { "properties", juce::var (props) }, { "required", juce::var (req) } });
++}
++
++juce::var prop (const char* type, const char* description) { return obj ({ { "type", type }, { "description", description } }); }
++
++juce::var tools()
++{
++    juce::Array<juce::var> list;
++    const auto tool = [&] (const char* name, const char* description, juce::var inputSchema) {
++        list.add (obj ({ { "name", name }, { "description", description }, { "inputSchema", inputSchema } }));
++    };
++    tool ("lynx_guide", "The full reference of LYNX Remote Control (operations, arguments, edit guards, note fields). Read it before "
++                        "editing with lynx_api.", schema ({}));
++    tool ("lynx_api",
++          "Runs one LYNX Remote Control operation (protocol lynx-control/1) in the running LYNX on the iPhone / iPad: "
++          "api.describe, status, session.inspect, pattern.notes, pattern.create, pattern.replace_notes, channel.create, "
++          "instrument.catalog, effect.catalog, effect.load, mixer.set, tempo.set, playlist.edit, transport.play / stop, "
++          "history.undo / redo, project.read / edit and more. Edits need expectedProjectId, expectedEpoch and "
++          "expectedRevision from the latest result (status). Ticks: 960 per quarter note. Returns the JSON response.",
++          schema ({ { "op", prop ("string", "the operation, e.g. status") },
++                    { "args", prop ("object", "the operation's arguments ({} when none)") } },
++                  { "op" }));
++    tool ("lynx_screenshot", "A picture of LYNX's window as it is now (with open menus and dialogs).", schema ({}));
++    tool ("lynx_tap", "Taps (clicks) at a point of the last screenshot, in its pixels. right: a right click (context menu). "
++                      "modifiers: JUCE modifier flags (1 shift, 2 ctrl, 4 alt, 8 cmd = FL's Ctrl).",
++          schema ({ { "x", prop ("number", "x in screenshot pixels") }, { "y", prop ("number", "y in screenshot pixels") },
++                    { "right", prop ("boolean", "right click") }, { "modifiers", prop ("integer", "held modifier flags") } },
++                  { "x", "y" }));
++    tool ("lynx_drag", "Drags from one point of the last screenshot to another (its pixels): moves notes, clips, knobs, faders.",
++          schema ({ { "x", prop ("number", "start x") }, { "y", prop ("number", "start y") }, { "toX", prop ("number", "end x") },
++                    { "toY", prop ("number", "end y") }, { "right", prop ("boolean", "with the right button") },
++                    { "modifiers", prop ("integer", "held modifier flags") } },
++                  { "x", "y", "toX", "toY" }));
++    tool ("lynx_key", "Presses a key of LYNX's (FL Studio's) shortcuts in the focused window: e.g. \"space\", \"F5\" (Playlist), "
++                      "\"F6\" (Channel rack), \"F7\" (Piano roll), \"F9\" (Mixer), \"p\" (Draw tool), \"z\" with ctrl (undo).",
++          schema ({ { "key", prop ("string", "JUCE key description: a letter, space, F1-F12, return, escape, delete, cursor left...") },
++                    { "ctrl", prop ("boolean", "FL's Ctrl") }, { "shift", prop ("boolean", "Shift") }, { "alt", prop ("boolean", "Alt") } },
++                  { "key" }));
++    return obj ({ { "tools", juce::var (list) } });
++}
++
++juce::var callTool (const juce::String& name, const juce::var& args)
++{
++    if (name == "lynx_guide")
++        return toolResult (textContent (juce::String::fromUTF8 (lynxMcpRemoteControlDoc)));
++    if (name == "lynx_api")
++    {
++        const auto response = RemoteControl::call (args["op"].toString(), args["args"]);
++        return toolResult (textContent (juce::JSON::toString (response, true)), ! (bool) response["ok"]);
++    }
++    if (name == "lynx_screenshot")
++        return screenshot();
++    if (name == "lynx_tap")
++        return pointer (args, false);
++    if (name == "lynx_drag")
++        return pointer (args, true);
++    if (name == "lynx_key")
++        return key (args);
++    return toolResult (textContent ("Unknown tool: " + name), true);
++}
++
++// one JSON-RPC message; void = a notification (no answer)
++juce::var handle (const juce::var& message)
++{
++    const auto method = message["method"].toString();
++    const auto id = message["id"];
++    if (id.isVoid())
++        return {};
++    juce::var result;
++    if (method == "initialize")
++        result = obj ({ { "protocolVersion", protocolVersion },
++                        { "capabilities", obj ({ { "tools", obj ({ { "listChanged", false } }) } }) },
++                        { "serverInfo", obj ({ { "name", "lynx-ios" }, { "version", JUCE_APPLICATION_VERSION_STRING } }) },
++                        { "instructions", "Controls LYNX SHARE (an FL Studio-style DAW) running on the user's iPhone / iPad. "
++                                          "Start with lynx_api status, read lynx_guide before edits, use lynx_screenshot to see the UI." } });
++    else if (method == "ping")
++        result = obj ({});
++    else if (method == "tools/list")
++        result = tools();
++    else if (method == "tools/call")
++    {
++        try
++        {
++            result = callTool (message["params"]["name"].toString(), message["params"]["arguments"]);
++        }
++        catch (const std::exception& e)
++        {
++            result = toolResult (textContent (juce::String ("Failed: ") + e.what()), true);
++        }
++    }
++    else
++        return obj ({ { "jsonrpc", "2.0" }, { "id", id },
++                      { "error", obj ({ { "code", -32601 }, { "message", "Method not found: " + method } }) } });
++    return obj ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", result } });
++}
++
++juce::String randomToken()
++{
++    juce::Random random;
++    juce::String t;
++    for (int i = 0; i < 32; ++i)
++        t << juce::String::toHexString (random.nextInt (16));
++    return t;
++}
++
++class Server final : public juce::Thread
++{
++public:
++    Server() : juce::Thread ("LYNX MCP")
++    {
++        const auto file = platform::settingsFile ("mcp-token.txt");
++        token = file.loadFileAsString().trim();
++        if (token.length() < 16)
++        {
++            token = randomToken();
++            file.getParentDirectory().createDirectory();
++            file.replaceWithText (token);
++        }
++    }
++
++    bool begin()
++    {
++        if (! listener.createListener (port))
++            return false;
++        writeAddresses();
++        startThread();
++        return true;
++    }
++
++    ~Server() override
++    {
++        signalThreadShouldExit();
++        listener.close();
++        stopThread (2000);
++    }
++
++    // the device's addresses in Documents/mcp.txt (for the AI client's settings)
++    void writeAddresses()
++    {
++        juce::String text = "LYNX MCP server (Streamable HTTP)\n\nOn this device:  http://127.0.0.1:" + juce::String (port) + "/mcp/" + token + "\n";
++        juce::Array<juce::IPAddress> addresses;
++        juce::IPAddress::findAllAddresses (addresses, false);
++        for (const auto& a : addresses)
++            if (a != juce::IPAddress::local())
++                text << "In the network:  http://" << a.toString() << ":" << port << "/mcp/" << token << "\n";
++        text << "\nKeep the address private: whoever has it can control LYNX.\n";
++        juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("mcp.txt").replaceWithText (text);
++    }
++
++    void run() override
++    {
++        while (! threadShouldExit())
++        {
++            if (listener.waitUntilReady (true, 200) <= 0)
++                continue;
++            std::unique_ptr<juce::StreamingSocket> socket (listener.waitForNextConnection());
++            if (socket != nullptr)
++            {
++                try
++                {
++                    serve (*socket);
++                }
++                catch (...)
++                {
++                }
++            }
++        }
++    }
++
++private:
++    static void reply (juce::StreamingSocket& socket, int status, const char* reason, const juce::String& body,
++                       const char* type = "application/json")
++    {
++        const auto bytes = body.toStdString();
++        juce::String head;
++        head << "HTTP/1.1 " << status << " " << reason << "\r\n"
++             << "Content-Type: " << type << "\r\n"
++             << "Content-Length: " << (int) bytes.size() << "\r\n"
++             << "Access-Control-Allow-Origin: *\r\n"
++             << "Connection: close\r\n\r\n";
++        const auto h = head.toStdString();
++        socket.write (h.data(), (int) h.size());
++        if (! bytes.empty())
++            socket.write (bytes.data(), (int) bytes.size());
++    }
++
++    void serve (juce::StreamingSocket& socket)
++    {
++        std::string data;
++        char buffer[8192];
++        std::size_t headerEnd = std::string::npos;
++        const auto deadline = juce::Time::getMillisecondCounter() + 10000;
++        while ((headerEnd = data.find ("\r\n\r\n")) == std::string::npos)
++        {
++            if (juce::Time::getMillisecondCounter() > deadline || data.size() > 65536 || socket.waitUntilReady (true, 1000) < 0)
++                return;
++            const auto n = socket.read (buffer, (int) sizeof (buffer), false);
++            if (n <= 0)
++                return;
++            data.append (buffer, (std::size_t) n);
++        }
++        const juce::String header (juce::String::fromUTF8 (data.data(), (int) headerEnd));
++        const auto lines = juce::StringArray::fromLines (header);
++        const auto requestLine = juce::StringArray::fromTokens (lines[0], " ", "");
++        const auto method = requestLine[0], path = requestLine[1];
++        long long length = 0;
++        for (const auto& l : lines)
++            if (l.startsWithIgnoreCase ("content-length:"))
++                length = l.fromFirstOccurrenceOf (":", false, false).trim().getLargeIntValue();
++        if (method == "OPTIONS")
++        {
++            reply (socket, 204, "No Content", {});
++            return;
++        }
++        if (! path.startsWith ("/mcp/" + token) || path.length() > ("/mcp/" + token).length() + 1)
++        {
++            reply (socket, 404, "Not Found", "{\"error\":\"not found\"}");
++            return;
++        }
++        if (method != "POST")
++        {
++            reply (socket, 405, "Method Not Allowed", {});
++            return;
++        }
++        if (length < 0 || length > 8 * 1024 * 1024)
++        {
++            reply (socket, 413, "Payload Too Large", {});
++            return;
++        }
++        std::string body = data.substr (headerEnd + 4);
++        while ((long long) body.size() < length)
++        {
++            if (juce::Time::getMillisecondCounter() > deadline + 20000 || socket.waitUntilReady (true, 1000) < 0)
++                return;
++            const auto n = socket.read (buffer, (int) sizeof (buffer), false);
++            if (n <= 0)
++                return;
++            body.append (buffer, (std::size_t) n);
++        }
++        juce::var message;
++        if (juce::JSON::parse (juce::String::fromUTF8 (body.data(), (int) body.size()), message).failed())
++        {
++            reply (socket, 400, "Bad Request",
++                   "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}");
++            return;
++        }
++        if (message.isArray())
++        {
++            juce::Array<juce::var> answers;
++            for (const auto& m : *message.getArray())
++                if (const auto a = handle (m); ! a.isVoid())
++                    answers.add (a);
++            if (answers.isEmpty())
++                reply (socket, 202, "Accepted", {});
++            else
++                reply (socket, 200, "OK", juce::JSON::toString (juce::var (answers), true));
++            return;
++        }
++        const auto answer = handle (message);
++        if (answer.isVoid())
++            reply (socket, 202, "Accepted", {});
++        else
++            reply (socket, 200, "OK", juce::JSON::toString (answer, true));
++    }
++
++    juce::StreamingSocket listener;
++    juce::String token;
++};
++} // namespace
++
++void start()
++{
++    static std::unique_ptr<Server> server;
++    if (server != nullptr)
++        return;
++    server = std::make_unique<Server>();
++    if (! server->begin())
++        server.reset();
++}
++} // namespace lynx::mcp
+diff --git a/src/platform/McpServer.h b/src/platform/McpServer.h
+new file mode 100644
+index 0000000..58c5ac9
+--- /dev/null
++++ b/src/platform/McpServer.h
+@@ -0,0 +1,15 @@
++#pragma once
++
++// LYNX for iOS: an MCP server (Model Context Protocol, Streamable HTTP, JSON responses) inside the app, so an AI client
++// can drive LYNX: LYNX Remote Control's operations (engine/RemoteControl.h: patterns, notes, channels, mixer, effects,
++// playlist, transport, undo), screenshots of the window, taps, drags and key presses.
++//
++// It listens on port 8765 of every network interface of the device, at the path /mcp/<token>; the token is random,
++// kept in "LYNX Settings/mcp-token.txt", and the full addresses are written to Documents/mcp.txt. Without the token
++// every request is refused.
++
++namespace lynx::mcp
++{
++// starts the server once (iOS: from the touch overlay's start); later calls do nothing
++void start();
++} // namespace lynx::mcp
 diff --git a/src/platform/Paths.cpp b/src/platform/Paths.cpp
 index 0c940e2..b619e87 100644
 --- a/src/platform/Paths.cpp
@@ -974,6 +1615,42 @@ index 0c940e2..b619e87 100644
     #else
      return xdgFolder ("XDG_CACHE_HOME", ".cache").getChildFile ("LYNX").getChildFile (name);
     #endif
+diff --git a/src/ui/PianoRollComponent.h b/src/ui/PianoRollComponent.h
+index 6987fc8..494ce8f 100644
+--- a/src/ui/PianoRollComponent.h
++++ b/src/ui/PianoRollComponent.h
+@@ -1116,7 +1116,12 @@ private:
+ 
+     ui::touchmode::Deferral touchInput { ui::touchmode::Deferral::Hooks { this, [this] (const juce::MouseEvent& e) { touchLongPress (e); },
+                                                                          [this] (float dx, float dy) { touchPan (dx, dy); },
+-                                                                         [this] (float scale, juce::Point<float> c) { touchPinch (scale, c); } } };
++                                                                         [this] (float scale, juce::Point<float> c) { touchPinch (scale, c); },
++                                                                         true,
++                                                                         [this] (juce::Point<float> p) {
++                                                                             bool edge = false;
++                                                                             return noteAt ((int) p.x, (int) p.y, edge) >= 0;
++                                                                         } } };
+ 
+     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRollComponent)
+     std::unique_ptr<ui::TimerWhileShowing> showingTimer; // the polling timer, only while on screen (round 174f)
+diff --git a/src/ui/PlaylistComponent.h b/src/ui/PlaylistComponent.h
+index 05d74aa..f0ba843 100644
+--- a/src/ui/PlaylistComponent.h
++++ b/src/ui/PlaylistComponent.h
+@@ -1768,7 +1768,12 @@ private:
+ 
+     ui::touchmode::Deferral touchInput { ui::touchmode::Deferral::Hooks { this, [this] (const juce::MouseEvent& e) { touchLongPress (e); },
+                                                                          [this] (float dx, float dy) { touchPan (dx, dy); },
+-                                                                         [this] (float scale, juce::Point<float> c) { touchPinch (scale, c); } } };
++                                                                         [this] (float scale, juce::Point<float> c) { touchPinch (scale, c); },
++                                                                         true,
++                                                                         [this] (juce::Point<float> p) {
++                                                                             bool edge = false;
++                                                                             return clipAt ((int) p.x, (int) p.y, edge) >= 0;
++                                                                         } } };
+ 
+     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PlaylistComponent)
+ };
 diff --git a/src/ui/QuickPick.cpp b/src/ui/QuickPick.cpp
 index 5aeda42..3031839 100644
 --- a/src/ui/QuickPick.cpp
@@ -1013,10 +1690,10 @@ index 5aeda42..3031839 100644
              out.push_back ({ std::string ("lynx:fx:") + effectInfo (kind).name, addableEffectName (kind),
                               flEngine ? tr ("built-in FL engine") : tr ("built-in"), flEngine ? 1 : 0,
 diff --git a/src/ui/TouchInput.cpp b/src/ui/TouchInput.cpp
-index 0c0916c..668cfbd 100644
+index 0c0916c..a5d7daa 100644
 --- a/src/ui/TouchInput.cpp
 +++ b/src/ui/TouchInput.cpp
-@@ -30,6 +30,11 @@ bool& simpleLayout()
+@@ -30,6 +30,16 @@ bool& simpleLayout()
      static bool on = false;
      return on;
  }
@@ -1025,18 +1702,26 @@ index 0c0916c..668cfbd 100644
 +    static bool on = false;
 +    return on;
 +}
++bool& moveOnly()
++{
++    static bool on = false;
++    return on;
++}
  bool& forceTouchForTests()
  {
      static bool on = false;
-@@ -57,13 +62,62 @@ juce::MouseEvent withButtons (const juce::MouseEvent& like, juce::Point<float> p
+@@ -57,13 +67,65 @@ juce::MouseEvent withButtons (const juce::MouseEvent& like, juce::Point<float> p
                               like.eventComponent, like.originalComponent, now, position, now, 1, false);
  }
  
 +bool Deferral::navigate (const juce::MouseEvent& e, int phase)
 +{
-+    if (phase == 0)
++    if (phase == 0 && ! navigating)
 +    {
-+        if (! navigateOnly() || hooks.pan == nullptr || ! active (e))
++        if (hooks.pan == nullptr || ! active (e))
++            return false;
++        const auto emptyInMoveMode = moveOnly() && hooks.itemAt && ! hooks.itemAt (e.position);
++        if (! navigateOnly() && ! emptyInMoveMode)
 +            return false;
 +        navigating = true;
 +    }
@@ -1092,7 +1777,7 @@ index 0c0916c..668cfbd 100644
          held.reset();
          held.emplace (e);
      }
-@@ -76,6 +130,8 @@ bool Deferral::mouseDown (const juce::MouseEvent& e)
+@@ -76,6 +138,8 @@ bool Deferral::mouseDown (const juce::MouseEvent& e)
  
  bool Deferral::mouseDrag (const juce::MouseEvent& e)
  {
@@ -1101,7 +1786,7 @@ index 0c0916c..668cfbd 100644
      if (inReplay || ! active (e) || tracker.state() == touch::Tracker::State::idle)
          return false;
      const auto swallowed = tracker.move (finger (e), at (e), nowMs());
-@@ -87,6 +143,8 @@ bool Deferral::mouseDrag (const juce::MouseEvent& e)
+@@ -87,6 +151,8 @@ bool Deferral::mouseDrag (const juce::MouseEvent& e)
  
  bool Deferral::mouseUp (const juce::MouseEvent& e)
  {
@@ -1111,7 +1796,7 @@ index 0c0916c..668cfbd 100644
          return false;
      const auto swallowed = tracker.up (finger (e), at (e), nowMs());
 diff --git a/src/ui/TouchInput.h b/src/ui/TouchInput.h
-index 25359f3..4629479 100644
+index 25359f3..fca0653 100644
 --- a/src/ui/TouchInput.h
 +++ b/src/ui/TouchInput.h
 @@ -13,6 +13,7 @@
@@ -1122,17 +1807,28 @@ index 25359f3..4629479 100644
  #include <optional>
  
  #include <juce_gui_basics/juce_gui_basics.h>
-@@ -25,6 +26,9 @@ bool& enabled();            // the switch (saved: ui-options.txt touchMode)
+@@ -25,6 +26,12 @@ bool& enabled();            // the switch (saved: ui-options.txt touchMode)
  bool& asked();              // the suggestion was answered (saved: touchModeAsked)
  bool& simpleLayout();       // the Simple layout is the one shown (MainComponent keeps it): two-finger gestures, knob pop-ups
  bool& forceTouchForTests(); // every mouse event counts as a finger (tests, --snapshot)
 +// LYNX for iOS: "navigate only" (the touch overlay's hand button): on the Playlist and the Piano roll one finger pans and
 +// two fingers pan / pinch-zoom; nothing is drawn, moved or selected
 +bool& navigateOnly();
++// LYNX for iOS: "move only" (the overlay's move button, with the Draw tool): a finger on a clip / note moves it, a finger
++// on empty space pans (nothing new is drawn there)
++bool& moveOnly();
  inline bool isTouch (const juce::MouseEvent& e) { return forceTouchForTests() || e.source.isTouch(); }
  inline bool active (const juce::MouseEvent& e) { return enabled() && isTouch (e); }
  // how many fingers the screen takes (Windows' SM_MAXIMUMTOUCHES; 0 = no touch screen, or not known here)
-@@ -81,6 +85,10 @@ private:
+@@ -51,6 +58,7 @@ public:
+         std::function<void (float dx, float dy)> pan;            // two-finger pan (none: two-finger gestures off)
+         std::function<void (float scale, juce::Point<float>)> pinch;
+         bool twoFinger = true; // only in the Simple layout (simpleLayout()) and when `pan` is given
++        std::function<bool (juce::Point<float>)> itemAt; // (moveOnly()) a clip / note is under this point
+     };
+     explicit Deferral (Hooks h) : hooks (std::move (h)) {}
+     ~Deferral() override { stopTimer(); }
+@@ -81,6 +89,10 @@ private:
      touch::Tracker tracker;
      std::optional<juce::MouseEvent> held;
      bool inReplay = false;
