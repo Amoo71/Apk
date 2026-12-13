@@ -1099,10 +1099,10 @@ index 0000000..523e558
 +} // namespace lynx::ios
 diff --git a/src/platform/McpServer.cpp b/src/platform/McpServer.cpp
 new file mode 100644
-index 0000000..79bfc5d
+index 0000000..33231a0
 --- /dev/null
 +++ b/src/platform/McpServer.cpp
-@@ -0,0 +1,468 @@
+@@ -0,0 +1,561 @@
 +#include "platform/McpServer.h"
 +
 +#include <juce_gui_basics/juce_gui_basics.h>
@@ -1111,6 +1111,7 @@ index 0000000..79bfc5d
 +#include <functional>
 +#include <memory>
 +#include <string>
++#include <cstdlib>
 +
 +#include "engine/RemoteControl.h"
 +#include "platform/IosSupport.h"
@@ -1389,12 +1390,101 @@ index 0000000..79bfc5d
 +
 +juce::String randomToken()
 +{
-+    juce::Random random;
++    // a secret that may reach the internet (relay): the system's cryptographic random numbers where there are some
 +    juce::String t;
++   #if JUCE_IOS || JUCE_MAC
++    for (int i = 0; i < 32; ++i)
++        t << juce::String::toHexString ((int) arc4random_uniform (16));
++   #else
++    juce::Random random;
++    random.setSeedRandomly();
 +    for (int i = 0; i < 32; ++i)
 +        t << juce::String::toHexString (random.nextInt (16));
++   #endif
 +    return t;
 +}
++
++struct Answer
++{
++    int status = 200; // 200 with body, 202 nothing to answer (notifications), 400 not JSON
++    juce::String body;
++};
++
++// one HTTP request body (a JSON-RPC message or a batch) and its answer: for the local server and the relay alike
++Answer answerFor (const juce::String& json)
++{
++    static juce::CriticalSection oneAtATime; // (the local server and the relay share the screenshot scale)
++    const juce::ScopedLock lock (oneAtATime);
++    juce::var message;
++    if (juce::JSON::parse (json, message).failed())
++        return { 400, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}" };
++    if (message.isArray())
++    {
++        juce::Array<juce::var> answers;
++        for (const auto& m : *message.getArray())
++            if (const auto a = handle (m); ! a.isVoid())
++                answers.add (a);
++        if (answers.isEmpty())
++            return { 202, {} };
++        return { 200, juce::JSON::toString (juce::var (answers), true) };
++    }
++    const auto answer = handle (message);
++    if (answer.isVoid())
++        return { 202, {} };
++    return { 200, juce::JSON::toString (answer, true) };
++}
++
++// The way in from the internet (Claude in the cloud): the app asks the LYNX relay (lynx-relay/, a Cloudflare Worker)
++// for the next request, answers it and sends the answer back; outgoing HTTPS only, so no port has to be reachable.
++// The relay's address is the first line of Documents/relay.txt; the MCP address for the client is then
++// <relay>/mcp/<token>. Without that file nothing is sent anywhere.
++class RelayClient final : public juce::Thread
++{
++public:
++    RelayClient (juce::String base, juce::String secret) : juce::Thread ("LYNX MCP relay"), relay (std::move (base)), token (std::move (secret)) {}
++    ~RelayClient() override { stopThread (30000); }
++
++    void run() override
++    {
++        int failures = 0;
++        while (! threadShouldExit())
++        {
++            int status = 0;
++            juce::StringPairArray headers;
++            auto stream = juce::URL (relay + "/app/" + token + "/poll")
++                              .createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
++                                                      .withConnectionTimeoutMs (40000)
++                                                      .withStatusCode (&status)
++                                                      .withResponseHeaders (&headers));
++            if (stream == nullptr || (status != 200 && status != 204))
++            {
++                // offline / relay down: wait longer each time, at most a minute
++                failures = juce::jmin (failures + 1, 6);
++                wait (failures * 10000);
++                continue;
++            }
++            failures = 0;
++            if (status == 204)
++                continue;
++            const auto id = headers["x-lynx-request"].trim();
++            const auto request = stream->readEntireStreamAsString();
++            stream.reset();
++            if (id.isEmpty())
++                continue;
++            const auto answer = answerFor (request);
++            int replyStatus = 0;
++            juce::URL (relay + "/app/" + token + "/reply/" + id)
++                .withPOSTData (answer.status == 202 ? juce::String() : answer.body)
++                .createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
++                                        .withExtraHeaders ("Content-Type: application/json\r\nX-Lynx-Status: " + juce::String (answer.status))
++                                        .withConnectionTimeoutMs (20000)
++                                        .withStatusCode (&replyStatus));
++        }
++    }
++
++private:
++    juce::String relay, token;
++};
 +
 +class Server final : public juce::Thread
 +{
@@ -1417,7 +1507,22 @@ index 0000000..79bfc5d
 +            return false;
 +        writeAddresses();
 +        startThread();
++        startRelay();
 +        return true;
++    }
++
++    void startRelay()
++    {
++        const auto file = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("relay.txt");
++        auto base = file.loadFileAsString().upToFirstOccurrenceOf ("\n", false, false).trim();
++        while (base.endsWithChar ('/'))
++            base = base.dropLastCharacters (1);
++        if (! base.startsWith ("https://"))
++            return;
++        relayAddress = base + "/mcp/" + token;
++        writeAddresses();
++        relayClient = std::make_unique<RelayClient> (base, token);
++        relayClient->startThread();
 +    }
 +
 +    ~Server() override
@@ -1436,6 +1541,10 @@ index 0000000..79bfc5d
 +        for (const auto& a : addresses)
 +            if (a != juce::IPAddress::local())
 +                text << "In the network:  http://" << a.toString() << ":" << port << "/mcp/" << token << "\n";
++        if (relayAddress.isNotEmpty())
++            text << "Over the internet (relay):  " << relayAddress << "\n";
++        else
++            text << "Over the internet: write the relay's address (https://...) into Documents/relay.txt and restart LYNX.\n";
 +        text << "\nKeep the address private: whoever has it can control LYNX.\n";
 +        juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("mcp.txt").replaceWithText (text);
 +    }
@@ -1530,34 +1639,18 @@ index 0000000..79bfc5d
 +                return;
 +            body.append (buffer, (std::size_t) n);
 +        }
-+        juce::var message;
-+        if (juce::JSON::parse (juce::String::fromUTF8 (body.data(), (int) body.size()), message).failed())
-+        {
-+            reply (socket, 400, "Bad Request",
-+                   "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}");
-+            return;
-+        }
-+        if (message.isArray())
-+        {
-+            juce::Array<juce::var> answers;
-+            for (const auto& m : *message.getArray())
-+                if (const auto a = handle (m); ! a.isVoid())
-+                    answers.add (a);
-+            if (answers.isEmpty())
-+                reply (socket, 202, "Accepted", {});
-+            else
-+                reply (socket, 200, "OK", juce::JSON::toString (juce::var (answers), true));
-+            return;
-+        }
-+        const auto answer = handle (message);
-+        if (answer.isVoid())
++        const auto answer = answerFor (juce::String::fromUTF8 (body.data(), (int) body.size()));
++        if (answer.status == 400)
++            reply (socket, 400, "Bad Request", answer.body);
++        else if (answer.status == 202)
 +            reply (socket, 202, "Accepted", {});
 +        else
-+            reply (socket, 200, "OK", juce::JSON::toString (answer, true));
++            reply (socket, 200, "OK", answer.body);
 +    }
 +
 +    juce::StreamingSocket listener;
-+    juce::String token;
++    juce::String token, relayAddress;
++    std::unique_ptr<RelayClient> relayClient;
 +};
 +} // namespace
 +

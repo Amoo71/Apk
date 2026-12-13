@@ -37,6 +37,10 @@ Die App startet einen MCP-Server (Streamable HTTP) auf Port 8765. Die Adressen s
 - auf dem Gerät: `http://127.0.0.1:8765/mcp/<token>`
 - im WLAN / über LocalDevVPN: `http://<IP des iPhones>:8765/mcp/<token>`
 
+Über das Internet (Claude in der Cloud): das Relay aus `lynx-relay/` einmal einrichten (Anleitung in
+`lynx-relay/README.md`) und seine Adresse in `Dokumente/relay.txt` speichern. Nach dem Neustart zeigt *MCP* auch die
+Internet-Adresse `https://…/mcp/<token>`.
+
 Diese Adresse als MCP-Server (Typ HTTP) im Client eintragen. Werkzeuge: `lynx_guide` (Anleitung), `lynx_api`
 (Patterns, Noten, Kanäle, Mixer, Effekte, Playlist, Transport, Rückgängig), `lynx_screenshot`, `lynx_tap`,
 `lynx_drag`, `lynx_key`. Die Adresse nicht weitergeben: wer sie hat, kann LYNX steuern.
