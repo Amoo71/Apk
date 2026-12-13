@@ -20,6 +20,14 @@ deren Name ein Wort enthält, das mit dem Dateinamen beginnt (die Endung zählt 
 Standardmäßig angelegt: EQ, Reverb, Reeverb, LuxeVerb, Blood Overdrive, Bass Boost, Filter, Philter, Fast LP, 3x Osc,
 Osc, Sampler. Änderungen gelten beim nächsten Öffnen eines Plugin-Menüs.
 
+## Touch-Steuerung
+
+- **Overlay** (rechts, Glas-Look, auf iOS 26+ Liquid Glass): am Griff oben verschieben, an den Rand ziehen oder antippen
+  zum Einklappen. Knöpfe: *Navi* (nur schieben/zoomen, nichts bearbeiten), Werkzeuge (Zeichnen, Malen, Auswahl,
+  Löschen, Schneiden, Stumm), Play, Zurück/Vor, Kopieren/Einfügen/Duplizieren, Shift/Strg/Alt zum Festhalten,
+  Fenster (Playlist, Rack, Piano, Mixer, Browser).
+- **Gesten** in Playlist und Piano Roll: gedrückt halten = Rechtsklick-Menü, zwei Finger = schieben, Pinch = zoomen.
+
 ## Update
 
 In der App: Hilfe › *Check for updates...* öffnet LiveContainer mit dem festen Release-Link
