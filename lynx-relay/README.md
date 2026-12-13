@@ -12,7 +12,7 @@ Damit Claude in der Cloud (claude.ai, Claude-App) LYNX auf dem iPhone steuern ka
 4. *Actions → Deploy LYNX MCP relay → Run workflow*. In der Zusammenfassung steht die Relay-Adresse,
    z. B. `https://lynx-relay.<name>.workers.dev`.
 5. Diese Adresse in LYNX unter `Dokumente/relay.txt` speichern und LYNX neu starten.
-6. Der Overlay-Knopf *MCP* zeigt dann die Internet-Adresse `https://…/mcp/<token>`: als Remote-MCP-Server
+6. In `Dokumente/mcp.txt` steht dann die Internet-Adresse `https://…/mcp/<token>`: als Remote-MCP-Server
    (Custom Connector) in Claude eintragen.
 
 LYNX muss dafür geöffnet sein. Wer die Adresse samt Token kennt, kann LYNX steuern: nicht weitergeben.

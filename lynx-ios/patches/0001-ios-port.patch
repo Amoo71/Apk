@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 2a67883..cf451e5 100644
+index 2a67883..43378b9 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -5,6 +5,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
@@ -70,9 +70,9 @@ index 2a67883..cf451e5 100644
          target_link_libraries(LYNX PRIVATE mfplat mfreadwrite mfuuid propsys)
 +    elseif(LYNX_IOS)
 +        target_compile_definitions(LYNX PRIVATE JUCE_PLUGINHOST_AU=0)
-+        # the touch overlay (UIKit, Liquid Glass): platform/IosOverlay.h
-+        target_sources(LYNX PRIVATE src/platform/IosOverlay.mm)
-+        set_source_files_properties(src/platform/IosOverlay.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
++        # touch as a trackpad with a mouse pointer (UIKit): platform/IosTrackpad.h
++        target_sources(LYNX PRIVATE src/platform/IosTrackpad.mm)
++        set_source_files_properties(src/platform/IosTrackpad.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 +        target_link_libraries(LYNX PRIVATE "-framework UIKit")
 +        # the MCP server (platform/McpServer.h), with LYNX Remote Control's guide built in
 +        target_sources(LYNX PRIVATE src/platform/McpServer.cpp)
@@ -306,290 +306,14 @@ index a353b62..bb222f2 100644
  private:
      struct Impl;
      explicit RemoteControl (std::unique_ptr<Impl>);
-diff --git a/src/platform/IosOverlay.h b/src/platform/IosOverlay.h
-new file mode 100644
-index 0000000..7cfddd2
---- /dev/null
-+++ b/src/platform/IosOverlay.h
-@@ -0,0 +1,27 @@
-+#pragma once
-+
-+// LYNX for iOS: the touch overlay, a small floating panel in the system's glass look (Liquid Glass on iOS 26 and later,
-+// else the frosted material) above LYNX's window. It can be dragged, docks at the left or right edge, and folds into a
-+// small tab there. Its buttons: navigate only (pan / zoom without editing), the editors' tools, play, undo / redo, copy /
-+// paste, sticky Shift / Ctrl / Alt for the next touches, and the Playlist, Channel rack, Piano roll and Mixer windows.
-+
-+#include <functional>
-+#include <string>
-+#include <vector>
-+
-+namespace lynx::ios::overlay
-+{
-+struct Button
-+{
-+    std::string symbol; // SF Symbol name
-+    std::string title;  // shown under the symbol, also the accessibility label
-+    bool toggle = false;
-+    std::function<void()> press;
-+    std::function<bool()> on; // toggles: their state (highlighted while true)
-+};
-+
-+// shows the overlay over the window whose native view is `uiView` (a UIView*); iOS only
-+void show (void* uiView, std::vector<Button> buttons);
-+// redraws the toggles' highlight
-+void refresh();
-+} // namespace lynx::ios::overlay
-diff --git a/src/platform/IosOverlay.mm b/src/platform/IosOverlay.mm
-new file mode 100644
-index 0000000..9cc56de
---- /dev/null
-+++ b/src/platform/IosOverlay.mm
-@@ -0,0 +1,237 @@
-+#include "platform/IosOverlay.h"
-+
-+#import <UIKit/UIKit.h>
-+
-+#include <memory>
-+
-+using lynx::ios::overlay::Button;
-+
-+namespace
-+{
-+std::vector<Button>& buttons()
-+{
-+    static std::vector<Button> list;
-+    return list;
-+}
-+} // namespace
-+
-+@interface LynxOverlay : UIView
-+@property (nonatomic, strong) UIVisualEffectView* glass;
-+@property (nonatomic, strong) UIScrollView* scroll;
-+@property (nonatomic, strong) UIStackView* stack;
-+@property (nonatomic, strong) UIButton* grip;
-+@property (nonatomic, strong) NSMutableArray<UIButton*>* items;
-+@property (nonatomic) BOOL folded;
-+@property (nonatomic) BOOL onRight;
-+@property (nonatomic) CGFloat topY;
-+@end
-+
-+@implementation LynxOverlay
-+
-+static const CGFloat itemSize = 52.0;
-+static const CGFloat width = 64.0;
-+static const CGFloat gripHeight = 30.0;
-+
-+- (UIVisualEffect*) glassEffect
-+{
-+    // Liquid Glass (iOS 26+: UIGlassEffect) when the system has it, else the thin frosted material
-+    if (Class glassClass = NSClassFromString (@"UIGlassEffect"))
-+        if (id effect = [[glassClass alloc] init])
-+            return (UIVisualEffect*) effect;
-+    return [UIBlurEffect effectWithStyle: UIBlurEffectStyleSystemUltraThinMaterialDark];
-+}
-+
-+- (instancetype) init
-+{
-+    self = [super initWithFrame: CGRectMake (0, 0, width, 200)];
-+    _items = [NSMutableArray array];
-+    _onRight = YES;
-+    _topY = 60;
-+    self.backgroundColor = UIColor.clearColor;
-+    self.layer.shadowColor = UIColor.blackColor.CGColor;
-+    self.layer.shadowOpacity = 0.35f;
-+    self.layer.shadowRadius = 12;
-+    self.layer.shadowOffset = CGSizeMake (0, 4);
-+
-+    _glass = [[UIVisualEffectView alloc] initWithEffect: [self glassEffect]];
-+    _glass.layer.cornerRadius = 24;
-+    _glass.layer.cornerCurve = kCACornerCurveContinuous;
-+    _glass.clipsToBounds = YES;
-+    _glass.layer.borderWidth = 0.5;
-+    _glass.layer.borderColor = [UIColor colorWithWhite: 1.0 alpha: 0.25].CGColor;
-+    [self addSubview: _glass];
-+
-+    _grip = [UIButton buttonWithType: UIButtonTypeSystem];
-+    [_grip setImage: [UIImage systemImageNamed: @"line.3.horizontal"] forState: UIControlStateNormal];
-+    _grip.tintColor = UIColor.whiteColor;
-+    _grip.accessibilityLabel = @"Overlay einklappen";
-+    [_grip addTarget: self action: @selector (toggleFold) forControlEvents: UIControlEventTouchUpInside];
-+    [_glass.contentView addSubview: _grip];
-+
-+    _scroll = [[UIScrollView alloc] init];
-+    _scroll.showsVerticalScrollIndicator = NO;
-+    _scroll.delaysContentTouches = NO;
-+    [_glass.contentView addSubview: _scroll];
-+
-+    _stack = [[UIStackView alloc] init];
-+    _stack.axis = UILayoutConstraintAxisVertical;
-+    _stack.spacing = 2;
-+    _stack.alignment = UIStackViewAlignmentCenter;
-+    [_scroll addSubview: _stack];
-+
-+    UIPanGestureRecognizer* pan = [[UIPanGestureRecognizer alloc] initWithTarget: self action: @selector (dragged:)];
-+    [_grip addGestureRecognizer: pan];
-+    return self;
-+}
-+
-+- (void) addItems
-+{
-+    int index = 0;
-+    for (const auto& b : buttons())
-+    {
-+        UIButtonConfiguration* config = [UIButtonConfiguration plainButtonConfiguration];
-+        config.image = [UIImage systemImageNamed: [NSString stringWithUTF8String: b.symbol.c_str()]
-+                               withConfiguration: [UIImageSymbolConfiguration configurationWithPointSize: 18 weight: UIImageSymbolWeightMedium]];
-+        config.imagePlacement = NSDirectionalRectEdgeTop;
-+        config.imagePadding = 2;
-+        NSString* title = [NSString stringWithUTF8String: b.title.c_str()];
-+        config.attributedTitle = [[NSAttributedString alloc] initWithString: title
-+                                                                  attributes: @{ NSFontAttributeName: [UIFont systemFontOfSize: 9 weight: UIFontWeightMedium] }];
-+        config.contentInsets = NSDirectionalEdgeInsetsMake (4, 2, 4, 2);
-+        config.cornerStyle = UIButtonConfigurationCornerStyleLarge;
-+        UIButton* button = [UIButton buttonWithConfiguration: config primaryAction: nil];
-+        button.tag = index++;
-+        button.tintColor = UIColor.whiteColor;
-+        button.accessibilityLabel = title;
-+        [button addTarget: self action: @selector (pressed:) forControlEvents: UIControlEventTouchUpInside];
-+        [button.widthAnchor constraintEqualToConstant: itemSize].active = YES;
-+        [button.heightAnchor constraintEqualToConstant: itemSize].active = YES;
-+        [_stack addArrangedSubview: button];
-+        [_items addObject: button];
-+    }
-+    [self refresh];
-+}
-+
-+- (void) refresh
-+{
-+    for (UIButton* button in _items)
-+    {
-+        const auto& b = buttons()[(size_t) button.tag];
-+        const bool on = b.toggle && b.on && b.on();
-+        UIButtonConfiguration* config = button.configuration;
-+        config.background.backgroundColor = on ? [UIColor colorWithRed: 0.85 green: 0.33 blue: 0.31 alpha: 0.9] : UIColor.clearColor;
-+        button.configuration = config;
-+    }
-+}
-+
-+- (void) pressed: (UIButton*) sender
-+{
-+    const auto index = (size_t) sender.tag;
-+    if (index < buttons().size() && buttons()[index].press)
-+        buttons()[index].press();
-+    if (@available (iOS 10.0, *))
-+    {
-+        UIImpactFeedbackGenerator* haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle: UIImpactFeedbackStyleLight];
-+        [haptic impactOccurred];
-+    }
-+    [self refresh];
-+}
-+
-+- (void) toggleFold
-+{
-+    _folded = ! _folded;
-+    [UIView animateWithDuration: 0.25 delay: 0 usingSpringWithDamping: 0.85 initialSpringVelocity: 0.5 options: 0
-+                     animations: ^{ [self layoutInParent]; }
-+                     completion: nil];
-+}
-+
-+- (void) dragged: (UIPanGestureRecognizer*) pan
-+{
-+    UIView* parent = self.superview;
-+    if (parent == nil)
-+        return;
-+    const CGPoint move = [pan translationInView: parent];
-+    [pan setTranslation: CGPointZero inView: parent];
-+    CGRect f = self.frame;
-+    f.origin.x += move.x;
-+    f.origin.y += move.y;
-+    self.frame = f;
-+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled)
-+    {
-+        // docks at the nearer edge; pulled past an edge it folds into a tab there
-+        const CGFloat mid = CGRectGetMidX (f), w = parent.bounds.size.width;
-+        _onRight = mid > w * 0.5;
-+        if (f.origin.x < -width * 0.4 || f.origin.x + f.size.width > w + width * 0.4)
-+            _folded = YES;
-+        _topY = f.origin.y;
-+        [UIView animateWithDuration: 0.3 delay: 0 usingSpringWithDamping: 0.8 initialSpringVelocity: 0.6 options: 0
-+                         animations: ^{ [self layoutInParent]; }
-+                         completion: nil];
-+    }
-+}
-+
-+- (void) layoutInParent
-+{
-+    UIView* parent = self.superview;
-+    if (parent == nil)
-+        return;
-+    const UIEdgeInsets safe = parent.safeAreaInsets;
-+    const CGRect area = UIEdgeInsetsInsetRect (parent.bounds, safe);
-+    const CGFloat contentHeight = (CGFloat) _items.count * (itemSize + 2);
-+    const CGFloat maxHeight = area.size.height - 16;
-+    const CGFloat height = _folded ? gripHeight + 16 : MIN (maxHeight, gripHeight + 8 + contentHeight + 8);
-+    const CGFloat w = _folded ? 36 : width;
-+    CGFloat y = MAX (area.origin.y + 8, MIN (_topY, CGRectGetMaxY (area) - height - 8));
-+    _topY = y;
-+    const CGFloat x = _onRight ? CGRectGetMaxX (area) - w - 6 : area.origin.x + 6;
-+    self.frame = CGRectMake (x, y, w, height);
-+    _glass.frame = self.bounds;
-+    _glass.layer.cornerRadius = _folded ? 18 : 24;
-+    _grip.frame = CGRectMake (0, 4, w, gripHeight);
-+    [_grip setImage: [UIImage systemImageNamed: _folded ? (_onRight ? @"chevron.left" : @"chevron.right") : @"line.3.horizontal"]
-+           forState: UIControlStateNormal];
-+    _scroll.hidden = _folded;
-+    _scroll.frame = CGRectMake (0, gripHeight + 8, w, height - gripHeight - 16);
-+    _stack.frame = CGRectMake ((w - itemSize) * 0.5, 0, itemSize, contentHeight);
-+    _scroll.contentSize = CGSizeMake (w, contentHeight);
-+}
-+
-+- (void) layoutSubviews
-+{
-+    [super layoutSubviews];
-+}
-+
-+@end
-+
-+namespace lynx::ios::overlay
-+{
-+namespace
-+{
-+LynxOverlay* current = nil;
-+}
-+
-+void show (void* uiView, std::vector<Button> list)
-+{
-+    UIView* view = (__bridge UIView*) uiView;
-+    if (view == nil)
-+        return;
-+    buttons() = std::move (list);
-+    if (current != nil)
-+        [current removeFromSuperview];
-+    current = [[LynxOverlay alloc] init];
-+    [current addItems];
-+    [view addSubview: current];
-+    [current layoutInParent];
-+    // keep it in place when the window changes size (rotation)
-+    [[NSNotificationCenter defaultCenter] addObserverForName: UIDeviceOrientationDidChangeNotification object: nil queue: nil
-+                                                  usingBlock: ^(NSNotification*) {
-+                                                      dispatch_async (dispatch_get_main_queue(), ^{ [current layoutInParent]; });
-+                                                  }];
-+}
-+
-+void refresh()
-+{
-+    if (current != nil)
-+        [current refresh];
-+}
-+} // namespace lynx::ios::overlay
 diff --git a/src/platform/IosSupport.cpp b/src/platform/IosSupport.cpp
 new file mode 100644
-index 0000000..251089a
+index 0000000..2a3003f
 --- /dev/null
 +++ b/src/platform/IosSupport.cpp
-@@ -0,0 +1,472 @@
+@@ -0,0 +1,482 @@
 +#include "platform/IosSupport.h"
-+#include "platform/IosOverlay.h"
++#include "platform/IosTrackpad.h"
 +#include "ui/TouchInput.h"
 +#include "platform/McpServer.h"
 +
@@ -878,28 +602,6 @@ index 0000000..251089a
 +namespace
 +{
 +
-+// Shift / Ctrl (FL's Ctrl: Cmd on Apple systems) / Alt held for the next touches until switched off again
-+int sticky = 0;
-+void applySticky()
-+{
-+    constexpr int keys = juce::ModifierKeys::shiftModifier | juce::ModifierKeys::commandModifier | juce::ModifierKeys::altModifier;
-+    juce::ModifierKeys::currentModifiers = juce::ModifierKeys::currentModifiers.withoutFlags (keys).withFlags (sticky);
-+}
-+void toggleSticky (int flag)
-+{
-+    sticky ^= flag;
-+    applySticky();
-+}
-+
-+struct StickyKeeper final : juce::Timer
-+{
-+    void timerCallback() override
-+    {
-+        if (sticky != 0) // (a hardware keyboard's own modifier change would clear them)
-+            applySticky();
-+    }
-+};
-+
 +juce::Component* mainWindow()
 +{
 +    juce::Component* best = nullptr;
@@ -911,23 +613,100 @@ index 0000000..251089a
 +    return best;
 +}
 +
-+void installOverlay()
++// the frontmost of LYNX's windows under a point of the screen (popup menus and dialogs are windows of their own)
++juce::ComponentPeer* peerAt (juce::Point<float> p)
++{
++    auto& desktop = juce::Desktop::getInstance();
++    for (const bool onTop : { true, false })
++        for (int i = desktop.getNumComponents(); --i >= 0;)
++            if (auto* c = desktop.getComponent (i); c != nullptr && c->isVisible() && c->isAlwaysOnTop() == onTop)
++                if (auto* peer = c->getPeer(); peer != nullptr && peer->getBounds().toFloat().contains (p))
++                    return peer;
++    return nullptr;
++}
++
++// the trackpad's pointer as a mouse: to the window under it, or, while a button is down, to the one it went down in
++struct Pointer
++{
++    juce::ComponentPeer* captured = nullptr;
++    int buttons = 0;
++
++    static bool alive (juce::ComponentPeer* peer)
++    {
++        for (int i = juce::ComponentPeer::getNumPeers(); --i >= 0;)
++            if (juce::ComponentPeer::getPeer (i) == peer)
++                return true;
++        return false;
++    }
++
++    juce::ComponentPeer* target (juce::Point<float> p)
++    {
++        if (captured != nullptr && alive (captured))
++            return captured;
++        captured = nullptr;
++        return peerAt (p);
++    }
++
++    void mouse (juce::Point<float> p, int newButtons)
++    {
++        using juce::ModifierKeys;
++        auto* peer = target (p);
++        if (newButtons != 0 && buttons == 0)
++            captured = peer;
++        buttons = newButtons;
++        if (newButtons == 0)
++            captured = nullptr;
++        if (peer == nullptr)
++            return;
++        int flags = 0;
++        if ((newButtons & trackpad::left) != 0)
++            flags |= ModifierKeys::leftButtonModifier;
++        if ((newButtons & trackpad::right) != 0)
++            flags |= ModifierKeys::rightButtonModifier;
++        const auto mods = ModifierKeys::currentModifiers = ModifierKeys::currentModifiers.withoutMouseButtons().withFlags (flags);
++        peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, p - peer->getBounds().getPosition().toFloat(), mods,
++                                juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
++                                juce::Time::currentTimeMillis());
++    }
++
++    void wheel (juce::Point<float> p, float dx, float dy)
++    {
++        if (auto* peer = target (p))
++        {
++            juce::MouseWheelDetails w;
++            w.deltaX = dx / 256.0f; // (points of finger travel; a Mac trackpad gives half of this per point)
++            w.deltaY = dy / 256.0f;
++            w.isReversed = false;
++            w.isSmooth = true;
++            w.isInertial = false;
++            peer->handleMouseWheel (juce::MouseInputSource::InputSourceType::mouse, p - peer->getBounds().getPosition().toFloat(),
++                                    juce::Time::currentTimeMillis(), w);
++        }
++    }
++
++    void magnify (juce::Point<float> p, float factor)
++    {
++        if (auto* peer = target (p))
++            peer->handleMagnifyGesture (juce::MouseInputSource::InputSourceType::mouse, p - peer->getBounds().getPosition().toFloat(),
++                                        juce::Time::currentTimeMillis(), factor);
++    }
++};
++
++void installTrackpad()
 +{
 +    static bool done = false;
 +    auto* window = mainWindow();
 +    if (window == nullptr)
 +    {
-+        juce::Timer::callAfterDelay (1000, [] { installOverlay(); });
++        juce::Timer::callAfterDelay (1000, [] { installTrackpad(); });
 +        return;
 +    }
 +    if (done)
 +        return;
 +    done = true;
-+    // the editors' touch gestures: a long press is the right click, two fingers pan and pinch-zoom
-+    ui::touchmode::enabled() = true;
++    // the touches reach LYNX as a mouse's (the trackpad), so its own touch mode stays off
++    ui::touchmode::enabled() = false;
 +    ui::touchmode::asked() = true;
-+    static StickyKeeper keeper;
-+    keeper.startTimer (150);
 +    // the window stays inside the safe area (Dynamic Island / notch / home bar), also after the phone is turned
 +    struct SafeAreaKeeper final : juce::Timer
 +    {
@@ -943,57 +722,12 @@ index 0000000..251089a
 +    safeKeeper.startTimer (500);
 +    mcp::start();
 +
-+    using juce::KeyPress;
-+    constexpr int cmd = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier;
-+    const auto key = [] (int code, int mods = 0, juce::juce_wchar text = 0) { return [=] { sendKey (code, mods, text); }; };
-+    std::vector<overlay::Button> list {
-+        { "hand.draw", "Navi", true,
-+          [] {
-+              ui::touchmode::navigateOnly() = ! ui::touchmode::navigateOnly();
-+              ui::touchmode::moveOnly() = false;
-+          },
-+          [] { return ui::touchmode::navigateOnly(); } },
-+        { "arrow.up.and.down.and.arrow.left.and.right", "Schieben", true,
-+          [] {
-+              ui::touchmode::moveOnly() = ! ui::touchmode::moveOnly();
-+              ui::touchmode::navigateOnly() = false;
-+              if (ui::touchmode::moveOnly())
-+                  sendKey ('P', 0, 'p'); // (the Draw tool moves what it is dragged on)
-+          },
-+          [] { return ui::touchmode::moveOnly(); } },
-+        { "pencil", "Zeichnen", false, key ('P', 0, 'p'), {} },
-+        { "paintbrush", "Malen", false, key ('B', 0, 'b'), {} },
-+        { "rectangle.dashed", "Auswahl", false, key ('E', 0, 'e'), {} },
-+        { "trash", "L\u00f6schen", false, key ('D', 0, 'd'), {} },
-+        { "scissors", "Schneiden", false, key ('C', 0, 'c'), {} },
-+        { "speaker.slash", "Stumm", false, key ('T', 0, 't'), {} },
-+        { "ear", "Anh\u00f6ren", false, key ('Y', 0, 'y'), {} },
-+        { "playpause.fill", "Play", false, key (KeyPress::spaceKey, 0, ' '), {} },
-+        { "arrow.uturn.backward", "Zur\u00fcck", false, key ('Z', cmd, 'z'), {} },
-+        { "arrow.uturn.forward", "Vor", false, key ('Z', cmd | shift, 'z'), {} },
-+        { "doc.on.doc", "Kopieren", false, key ('C', cmd, 'c'), {} },
-+        { "doc.on.clipboard", "Einf\u00fcgen", false, key ('V', cmd, 'v'), {} },
-+        { "plus.square.on.square", "Duplizieren", false, key ('B', cmd, 'b'), {} },
-+        { "shift", "Shift", true, [] { toggleSticky (juce::ModifierKeys::shiftModifier); },
-+          [] { return (sticky & juce::ModifierKeys::shiftModifier) != 0; } },
-+        { "control", "Strg", true, [] { toggleSticky (juce::ModifierKeys::commandModifier); },
-+          [] { return (sticky & juce::ModifierKeys::commandModifier) != 0; } },
-+        { "option", "Alt", true, [] { toggleSticky (juce::ModifierKeys::altModifier); },
-+          [] { return (sticky & juce::ModifierKeys::altModifier) != 0; } },
-+        { "rectangle.split.3x1", "Playlist", false, key (KeyPress::F5Key), {} },
-+        { "square.grid.3x3", "Rack", false, key (KeyPress::F6Key), {} },
-+        { "pianokeys", "Piano", false, key (KeyPress::F7Key), {} },
-+        { "slider.vertical.3", "Mixer", false, key (KeyPress::F9Key), {} },
-+        { "sidebar.left", "Browser", false, key (KeyPress::F8Key, juce::ModifierKeys::altModifier), {} },
-+        { "network", "MCP", false,
-+          [] {
-+              const auto info = documents().getChildFile ("mcp.txt").loadFileAsString();
-+              juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "MCP",
-+                                                      info.isNotEmpty() ? info : juce::String ("MCP server is starting..."));
-+          },
-+          {} },
-+    };
-+    overlay::show (window->getPeer()->getNativeHandle(), std::move (list));
++    static Pointer pointer;
++    trackpad::Handler h;
++    h.mouse = [] (float x, float y, int b) { pointer.mouse ({ x, y }, b); };
++    h.wheel = [] (float x, float y, float dx, float dy) { pointer.wheel ({ x, y }, dx, dy); };
++    h.magnify = [] (float x, float y, float f) { pointer.magnify ({ x, y }, f); };
++    trackpad::install (window->getPeer()->getNativeHandle(), std::move (h));
 +}
 +} // namespace
 +#endif
@@ -1017,7 +751,7 @@ index 0000000..251089a
 +void applyFitScale()
 +{
 +   #if JUCE_IOS
-+    juce::Timer::callAfterDelay (1500, [] { installOverlay(); });
++    juce::Timer::callAfterDelay (1500, [] { installTrackpad(); });
 +    auto& desktop = juce::Desktop::getInstance();
 +    float scale = 0.0f;
 +    if (const auto zoom = documents().getChildFile ("zoom.txt"); zoom.existsAsFile())
@@ -1097,6 +831,445 @@ index 0000000..523e558
 +// whether a built-in plugin of this English name is listed (always true outside iOS)
 +bool pluginAllowed (const std::string& name);
 +} // namespace lynx::ios
+diff --git a/src/platform/IosTrackpad.h b/src/platform/IosTrackpad.h
+new file mode 100644
+index 0000000..8b53f00
+--- /dev/null
++++ b/src/platform/IosTrackpad.h
+@@ -0,0 +1,38 @@
++#pragma once
++
++// LYNX for iOS: the touch screen works as a trackpad. A mouse pointer is drawn above LYNX's windows and the finger
++// moves it (relatively, as on a laptop's trackpad) instead of clicking where it touches:
++//
++//   tap                          left click at the pointer (two taps: double click)
++//   touch and hold               right click at the pointer
++//   tap, then touch again + move left button held: drag (draw notes, move clips, turn knobs...)
++//   two fingers move             scroll (mouse wheel) at the pointer
++//   two fingers pinch            zoom (magnify gesture) at the pointer
++//   two-finger tap               right click
++//
++// The pointer's events go to LYNX as mouse events (see IosSupport.cpp, which finds the window under the pointer).
++
++#include <functional>
++
++namespace lynx::ios::trackpad
++{
++enum Buttons
++{
++    none = 0,
++    left = 1,
++    right = 2
++};
++
++struct Handler
++{
++    // the pointer at (x, y) in screen points, with these buttons down (a move, a press or a release)
++    std::function<void (float x, float y, int buttons)> mouse;
++    // scrolled by (dx, dy) points at the pointer
++    std::function<void (float x, float y, float dx, float dy)> wheel;
++    // pinched by this factor (> 1: apart) at the pointer
++    std::function<void (float x, float y, float factor)> magnify;
++};
++
++// shows the pointer and takes the touches of the screen of the window whose native view is `uiView` (a UIView*)
++void install (void* uiView, Handler handler);
++} // namespace lynx::ios::trackpad
+diff --git a/src/platform/IosTrackpad.mm b/src/platform/IosTrackpad.mm
+new file mode 100644
+index 0000000..5ff1ded
+--- /dev/null
++++ b/src/platform/IosTrackpad.mm
+@@ -0,0 +1,389 @@
++#include "platform/IosTrackpad.h"
++
++#import <UIKit/UIKit.h>
++
++#include <cmath>
++
++using lynx::ios::trackpad::Handler;
++namespace buttons = lynx::ios::trackpad;
++
++namespace
++{
++Handler& handler()
++{
++    static Handler h;
++    return h;
++}
++
++constexpr NSTimeInterval tapTime = 0.25;        // a touch shorter than this, that barely moved, is a tap
++constexpr NSTimeInterval clickDelay = 0.22;     // a tap clicks this long after it (a touch within it starts a drag)
++constexpr NSTimeInterval holdTime = 0.45;       // touch and hold this long: right click
++constexpr CGFloat still = 10.0;                 // moved less than this (points): still a tap / a hold
++constexpr CGFloat pinchLock = 0.10;             // two fingers: a pinch once their distance changed this much
++constexpr CGFloat scrollLock = 8.0;             // two fingers: a scroll once they moved this far together
++
++} // namespace
++
++enum class Mode
++{
++    idle,
++    pointing, // one finger moves the pointer
++    dragging, // tap, then touch again: the left button is down while the finger moves
++    held,     // the hold's right click was sent; the rest of the touch does nothing
++    twoFinger // scroll / pinch / two-finger tap, until every finger is up
++};
++
++// the pointer: an arrow drawn like the system's, with a dark outline so it shows on every background
++@interface LynxPointerView : UIView
++@end
++
++@implementation LynxPointerView
++- (instancetype) init
++{
++    self = [super initWithFrame: CGRectMake (0, 0, 22, 30)];
++    self.userInteractionEnabled = NO;
++    self.backgroundColor = UIColor.clearColor;
++    auto* arrow = [CAShapeLayer layer];
++    auto* path = [UIBezierPath bezierPath];
++    [path moveToPoint: CGPointMake (1, 1)];
++    [path addLineToPoint: CGPointMake (1, 23)];
++    [path addLineToPoint: CGPointMake (6.5, 17.5)];
++    [path addLineToPoint: CGPointMake (10.5, 27)];
++    [path addLineToPoint: CGPointMake (14, 25.5)];
++    [path addLineToPoint: CGPointMake (10, 16.5)];
++    [path addLineToPoint: CGPointMake (17.5, 16.5)];
++    [path closePath];
++    arrow.path = path.CGPath;
++    arrow.fillColor = UIColor.whiteColor.CGColor;
++    arrow.strokeColor = UIColor.blackColor.CGColor;
++    arrow.lineWidth = 1.4;
++    arrow.lineJoin = kCALineJoinRound;
++    arrow.shadowColor = UIColor.blackColor.CGColor;
++    arrow.shadowOpacity = 0.4f;
++    arrow.shadowRadius = 2;
++    arrow.shadowOffset = CGSizeMake (0, 1);
++    [self.layer addSublayer: arrow];
++    return self;
++}
++@end
++
++// takes every touch of the screen and turns it into pointer moves, clicks, scrolling and zooming
++@interface LynxTrackpadView : UIView
++@property (nonatomic, strong) LynxPointerView* pointer;
++@property (nonatomic) CGPoint cursor;
++@property (nonatomic) int down;
++@property (nonatomic) Mode mode;
++@property (nonatomic, strong) NSMutableArray<UITouch*>* active;
++@property (nonatomic) CGPoint last;
++@property (nonatomic) CGFloat moved;
++@property (nonatomic) NSTimeInterval beganAt;
++@property (nonatomic) NSUInteger pendingClick; // the tap waiting for its click (0: none)
++@property (nonatomic) NSUInteger holdToken;
++@property (nonatomic) CGPoint twoCentre;
++@property (nonatomic) CGFloat twoDistance;
++@property (nonatomic) CGFloat twoStartDistance;
++@property (nonatomic) CGFloat twoMoved;
++@property (nonatomic) int twoLock; // 0 undecided, 1 scroll, 2 pinch
++@property (nonatomic, strong) UIImpactFeedbackGenerator* haptic;
++@end
++
++@implementation LynxTrackpadView
++
++- (instancetype) initWithFrame: (CGRect) frame
++{
++    self = [super initWithFrame: frame];
++    self.backgroundColor = UIColor.clearColor;
++    self.multipleTouchEnabled = YES;
++    _active = [NSMutableArray array];
++    _pointer = [[LynxPointerView alloc] init];
++    [self addSubview: _pointer];
++    _cursor = CGPointMake (CGRectGetMidX (frame), CGRectGetMidY (frame));
++    _haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle: UIImpactFeedbackStyleLight];
++    [self placePointer];
++    return self;
++}
++
++- (void) layoutSubviews
++{
++    [super layoutSubviews];
++    [self moveCursorBy: CGPointZero]; // (keeps it on the screen after turning)
++}
++
++- (void) placePointer
++{
++    self.pointer.frame = CGRectMake (self.cursor.x - 1, self.cursor.y - 1, 22, 30);
++}
++
++- (void) send
++{
++    if (handler().mouse)
++        handler().mouse ((float) self.cursor.x, (float) self.cursor.y, self.down);
++}
++
++- (void) press: (int) button
++{
++    self.down = button;
++    [self send];
++}
++
++- (void) releaseButtons
++{
++    if (self.down == 0)
++        return;
++    self.down = 0;
++    [self send];
++}
++
++- (void) click: (int) button
++{
++    [self press: button];
++    [self releaseButtons];
++}
++
++- (void) moveCursorBy: (CGPoint) delta
++{
++    const auto b = self.bounds;
++    if (CGRectIsEmpty (b))
++        return;
++    auto c = CGPointMake (self.cursor.x + delta.x, self.cursor.y + delta.y);
++    c.x = std::fmin (std::fmax (c.x, CGRectGetMinX (b)), CGRectGetMaxX (b) - 1);
++    c.y = std::fmin (std::fmax (c.y, CGRectGetMinY (b)), CGRectGetMaxY (b) - 1);
++    self.cursor = c;
++    [self placePointer];
++}
++
++- (void) twoFingerState: (CGPoint*) centre distance: (CGFloat*) distance
++{
++    const auto a = [self.active[0] locationInView: self];
++    const auto b = [self.active[1] locationInView: self];
++    *centre = CGPointMake ((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
++    *distance = std::fmax (1.0, std::hypot (a.x - b.x, a.y - b.y));
++}
++
++- (void) touchesBegan: (NSSet<UITouch*>*) touches withEvent: (UIEvent*) event
++{
++    for (UITouch* t in touches)
++        [self.active addObject: t];
++
++    if (self.active.count >= 2)
++    {
++        if (self.mode == Mode::dragging || self.mode == Mode::held)
++            return; // (a finger resting during a drag changes nothing)
++        if (self.mode != Mode::twoFinger)
++        {
++            self.holdToken++;
++            self.mode = Mode::twoFinger;
++            self.beganAt = event.timestamp;
++            self.twoMoved = 0;
++            self.twoLock = 0;
++            CGPoint c;
++            CGFloat d;
++            [self twoFingerState: &c distance: &d];
++            self.twoCentre = c;
++            self.twoDistance = d;
++            self.twoStartDistance = d;
++        }
++        return;
++    }
++
++    if (self.mode != Mode::idle)
++        return;
++    self.last = [self.active[0] locationInView: self];
++    self.moved = 0;
++    self.beganAt = event.timestamp;
++
++    if (self.pendingClick != 0)
++    {
++        // tap, then touch again: a drag with the left button (or, if this is a tap too, a double click)
++        self.pendingClick = 0;
++        self.mode = Mode::dragging;
++        [self press: buttons::left];
++        return;
++    }
++
++    self.mode = Mode::pointing;
++    const auto token = ++self.holdToken;
++    __weak LynxTrackpadView* weakSelf = self;
++    dispatch_after (dispatch_time (DISPATCH_TIME_NOW, (int64_t) (holdTime * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
++        LynxTrackpadView* me = weakSelf;
++        if (me == nil || me.holdToken != token || me.mode != Mode::pointing || me.moved >= still)
++            return;
++        me.mode = Mode::held;
++        [me.haptic impactOccurred];
++        [me click: buttons::right];
++    });
++}
++
++- (void) touchesMoved: (NSSet<UITouch*>*) touches withEvent: (UIEvent*) event
++{
++    if (self.mode == Mode::twoFinger)
++    {
++        if (self.active.count < 2)
++            return;
++        CGPoint c;
++        CGFloat d;
++        [self twoFingerState: &c distance: &d];
++        const auto dc = CGPointMake (c.x - self.twoCentre.x, c.y - self.twoCentre.y);
++        const auto factor = d / self.twoDistance;
++        self.twoMoved += std::hypot (dc.x, dc.y);
++        if (self.twoLock == 0)
++        {
++            if (std::fabs (d / self.twoStartDistance - 1.0) > pinchLock)
++                self.twoLock = 2;
++            else if (self.twoMoved > scrollLock)
++                self.twoLock = 1;
++        }
++        if (self.twoLock == 1 && handler().wheel)
++            handler().wheel ((float) self.cursor.x, (float) self.cursor.y, (float) dc.x, (float) dc.y);
++        else if (self.twoLock == 2 && handler().magnify && std::fabs (factor - 1.0) > 0.001)
++            handler().magnify ((float) self.cursor.x, (float) self.cursor.y, (float) factor);
++        self.twoCentre = c;
++        self.twoDistance = d;
++        return;
++    }
++
++    if (self.mode != Mode::pointing && self.mode != Mode::dragging)
++        return;
++    if (self.active.count == 0 || ! [touches containsObject: self.active[0]])
++        return;
++    const auto p = [self.active[0] locationInView: self];
++    const auto delta = CGPointMake (p.x - self.last.x, p.y - self.last.y);
++    self.last = p;
++    const auto length = std::hypot (delta.x, delta.y);
++    self.moved += length;
++    // a little acceleration: slow moves stay precise, fast ones cross the screen
++    const auto gain = 1.2 + std::fmin (length / 10.0, 1.3);
++    [self moveCursorBy: CGPointMake (delta.x * gain, delta.y * gain)];
++    [self send];
++}
++
++- (void) touchesEnded: (NSSet<UITouch*>*) touches withEvent: (UIEvent*) event
++{
++    [self finish: touches event: event cancelled: NO];
++}
++
++- (void) touchesCancelled: (NSSet<UITouch*>*) touches withEvent: (UIEvent*) event
++{
++    [self finish: touches event: event cancelled: YES];
++}
++
++- (void) finish: (NSSet<UITouch*>*) touches event: (UIEvent*) event cancelled: (BOOL) cancelled
++{
++    const bool wasPrimary = self.active.count > 0 && [touches containsObject: self.active[0]];
++    for (UITouch* t in touches)
++        [self.active removeObject: t];
++    const auto duration = event.timestamp - self.beganAt;
++
++    switch (self.mode)
++    {
++        case Mode::twoFinger:
++            if (self.active.count > 0)
++                return;
++            if (! cancelled && self.twoLock == 0 && duration < 0.3)
++            {
++                [self.haptic impactOccurred];
++                [self click: buttons::right];
++            }
++            break;
++
++        case Mode::pointing:
++            if (! wasPrimary)
++                return;
++            self.holdToken++;
++            if (! cancelled && duration < tapTime && self.moved < still)
++            {
++                const auto token = ++self.holdToken;
++                self.pendingClick = token;
++                __weak LynxTrackpadView* weakSelf = self;
++                dispatch_after (dispatch_time (DISPATCH_TIME_NOW, (int64_t) (clickDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
++                    LynxTrackpadView* me = weakSelf;
++                    if (me == nil || me.pendingClick != token)
++                        return;
++                    me.pendingClick = 0;
++                    [me click: buttons::left];
++                });
++            }
++            break;
++
++        case Mode::dragging:
++            if (! wasPrimary)
++                return;
++            [self releaseButtons];
++            if (! cancelled && duration < tapTime && self.moved < still)
++                [self click: buttons::left]; // tap, tap: the second click of a double click
++            break;
++
++        case Mode::held:
++            if (self.active.count > 0)
++                return;
++            break;
++
++        case Mode::idle:
++            break;
++    }
++    if (self.active.count == 0 || self.mode == Mode::pointing || self.mode == Mode::dragging)
++    {
++        [self.active removeAllObjects];
++        self.mode = Mode::idle;
++    }
++}
++@end
++
++// a window of its own above LYNX's windows (popup menus and dialogs are windows too), which never takes the keyboard
++@interface LynxTrackpadWindow : UIWindow
++@end
++
++@implementation LynxTrackpadWindow
++- (BOOL) canBecomeKeyWindow { return NO; }
++
++// a system screen shown by LYNX (the file picker, a share sheet) is used by touching it directly: no pointer meanwhile
++- (BOOL) systemScreenShown
++{
++    for (UIWindow* w in self.windowScene.windows)
++        if (w != self && ! w.hidden && w.rootViewController.presentedViewController != nil)
++            return YES;
++    return NO;
++}
++
++- (UIView*) hitTest: (CGPoint) point withEvent: (UIEvent*) event
++{
++    const BOOL system = [self systemScreenShown];
++    self.rootViewController.view.alpha = system ? 0.0 : 1.0;
++    return system ? nil : [super hitTest: point withEvent: event];
++}
++@end
++
++@interface LynxTrackpadController : UIViewController
++@end
++
++@implementation LynxTrackpadController
++- (void) loadView { self.view = [[LynxTrackpadView alloc] initWithFrame: UIScreen.mainScreen.bounds]; }
++- (BOOL) prefersStatusBarHidden { return YES; }
++- (BOOL) prefersHomeIndicatorAutoHidden { return YES; }
++- (UIInterfaceOrientationMask) supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
++@end
++
++namespace lynx::ios::trackpad
++{
++void install (void* uiView, Handler h)
++{
++    static LynxTrackpadWindow* window = nil;
++    handler() = std::move (h);
++    if (window != nil)
++        return;
++    auto* view = (__bridge UIView*) uiView;
++    UIWindowScene* scene = view.window.windowScene;
++    if (scene == nil)
++        for (UIScene* s in UIApplication.sharedApplication.connectedScenes)
++            if ([s isKindOfClass: UIWindowScene.class])
++                scene = (UIWindowScene*) s;
++    if (scene == nil)
++        return;
++    window = [[LynxTrackpadWindow alloc] initWithWindowScene: scene];
++    window.frame = scene.coordinateSpace.bounds;
++    window.windowLevel = UIWindowLevelAlert + 1; // (above LYNX's windows, below the system keyboard)
++    window.backgroundColor = UIColor.clearColor;
++    window.rootViewController = [[LynxTrackpadController alloc] init];
++    window.hidden = NO;
++}
++} // namespace lynx::ios::trackpad
 diff --git a/src/platform/McpServer.cpp b/src/platform/McpServer.cpp
 new file mode 100644
 index 0000000..33231a0

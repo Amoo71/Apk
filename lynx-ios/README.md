@@ -20,25 +20,30 @@ deren Name ein Wort enthält, das mit dem Dateinamen beginnt (die Endung zählt 
 Standardmäßig liegt dort `Alle.txt`: damit sind **alle** eingebauten Plugins sichtbar. Wer nur eine Auswahl will,
 löscht `Alle.txt` und legt Dateien wie oben an. Änderungen gelten beim nächsten Öffnen eines Plugin-Menüs.
 
-## Touch-Steuerung
+## Touch-Steuerung (Touch-Maus)
 
-- **Overlay** (rechts, Glas-Look, auf iOS 26+ Liquid Glass): am Griff oben verschieben, an den Rand ziehen oder antippen
-  zum Einklappen. Knöpfe: *Navi* (nur schieben/zoomen, nichts bearbeiten), *Schieben* (Clips/Noten verschieben, leere Fläche
-  scrollt), Werkzeuge (Zeichnen, Malen, Auswahl,
-  Löschen, Schneiden, Stumm, Anhören), Play, Zurück/Vor, Kopieren/Einfügen/Duplizieren, Shift/Strg/Alt zum Festhalten,
-  Fenster (Playlist, Rack, Piano, Mixer, Browser), *MCP* (zeigt die MCP-Adresse).
-- **Gesten** in Playlist und Piano Roll: gedrückt halten = Rechtsklick-Menü, zwei Finger = schieben, Pinch = zoomen.
+Der Bildschirm ist ein Trackpad: Der Finger bewegt einen Mauszeiger, statt dort zu klicken, wo man tippt.
+
+- Finger bewegen → Zeiger bewegen (schnelle Bewegungen gehen weiter)
+- Tippen → Linksklick, zweimal tippen → Doppelklick
+- Gedrückt halten → Rechtsklick
+- Tippen, dann sofort wieder aufsetzen und bewegen → Ziehen mit gedrückter linker Taste (Noten malen, Clips
+  verschieben, Regler drehen)
+- Zwei Finger bewegen → scrollen, zwei Finger auseinander/zusammen → zoomen
+- Mit zwei Fingern tippen → Rechtsklick
+
+Systemfenster (Datei-Auswahl, Teilen) bedient man direkt mit dem Finger, solange sie offen sind.
 
 ## MCP (Claude steuert LYNX)
 
 Die App startet einen MCP-Server (Streamable HTTP) auf Port 8765. Die Adressen samt geheimem Token stehen in
-`Dokumente/mcp.txt` und hinter dem Overlay-Knopf *MCP*:
+`Dokumente/mcp.txt`:
 
 - auf dem Gerät: `http://127.0.0.1:8765/mcp/<token>`
 - im WLAN / über LocalDevVPN: `http://<IP des iPhones>:8765/mcp/<token>`
 
 Über das Internet (Claude in der Cloud): das Relay aus `lynx-relay/` einmal einrichten (Anleitung in
-`lynx-relay/README.md`) und seine Adresse in `Dokumente/relay.txt` speichern. Nach dem Neustart zeigt *MCP* auch die
+`lynx-relay/README.md`) und seine Adresse in `Dokumente/relay.txt` speichern. Nach dem Neustart steht in `mcp.txt` auch die
 Internet-Adresse `https://…/mcp/<token>`.
 
 Diese Adresse als MCP-Server (Typ HTTP) im Client eintragen. Werkzeuge: `lynx_guide` (Anleitung), `lynx_api`
