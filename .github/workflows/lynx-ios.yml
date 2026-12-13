@@ -96,6 +96,9 @@ jobs:
             gh release create "$tag" --target "$GITHUB_SHA" --title "LYNX iOS (neuester Build)" --notes "$notes" --prerelease
           fi
           gh release upload "$tag" out/LYNX-iOS.ipa --clobber
+          # (the app compares this with its own build id and offers the update at the start)
+          echo "$GITHUB_SHA" > out/version.txt
+          gh release upload "$tag" out/version.txt --clobber
 
   # The same app for the iOS Simulator, started there for a minute: its start-up trace, crash log and the system's crash
   # report are printed, so a crash at start can be seen without a device.

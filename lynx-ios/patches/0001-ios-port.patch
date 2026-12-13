@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 2a67883..43378b9 100644
+index 2a67883..9977f61 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -5,6 +5,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
@@ -64,7 +64,7 @@ index 2a67883..43378b9 100644
          # MP3 is read by LYNX (src/engine/Mp3Format, minimp3; round 157b), not by JUCE's MP3AudioFormat
          JUCE_USE_MP3AUDIOFORMAT=0
          JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LYNX,JUCE_PRODUCT_NAME>"
-@@ -943,6 +967,26 @@ if(LYNX_BUILD_APP)
+@@ -943,6 +967,30 @@ if(LYNX_BUILD_APP)
          target_link_libraries(LYNX PRIVATE ws2_32 iphlpapi) # Ableton Link's sockets and network interfaces (round 190gl)
          # the system's video decoder (round 174d) and AAC encoder (M4A export, engine/AacEncoderWindows.cpp)
          target_link_libraries(LYNX PRIVATE mfplat mfreadwrite mfuuid propsys)
@@ -76,6 +76,10 @@ index 2a67883..43378b9 100644
 +        target_link_libraries(LYNX PRIVATE "-framework UIKit")
 +        # the MCP server (platform/McpServer.h), with LYNX Remote Control's guide built in
 +        target_sources(LYNX PRIVATE src/platform/McpServer.cpp)
++        # the build's id (the CI commit), for the update offer at the start (platform/IosSupport.cpp)
++        if(LYNX_IOS_BUILD_ID)
++            set_property(SOURCE src/platform/IosSupport.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LYNX_IOS_BUILD_ID=\"${LYNX_IOS_BUILD_ID}\"")
++        endif()
 +        file(READ "${CMAKE_CURRENT_SOURCE_DIR}/docs/REMOTE_CONTROL.md" LYNX_MCP_DOC)
 +        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/mcpdoc/lynx_mcp_doc.h"
 +             "#pragma once\nstatic const char* const lynxMcpRemoteControlDoc = R\"lynxdoc(${LYNX_MCP_DOC})lynxdoc\";\n")
@@ -91,7 +95,7 @@ index 2a67883..43378b9 100644
      elseif(APPLE)
          target_compile_definitions(LYNX PRIVATE JUCE_PLUGINHOST_AU=1)
          # the system's video decoder (round 174d, ui/VideoMediaMac.mm; manual retain / release)
-@@ -1005,7 +1049,7 @@ if(LYNX_BUILD_APP)
+@@ -1005,7 +1053,7 @@ if(LYNX_BUILD_APP)
      # LTO for the shipped app; the Tests workflow builds without it (round speed185a: the LTO link was 7 of the 8.5
      # minutes of a cached CI App build). -DLYNX_LTO=OFF
      option(LYNX_LTO "Link the app with link-time optimisation" ON)
@@ -308,14 +312,15 @@ index a353b62..bb222f2 100644
      explicit RemoteControl (std::unique_ptr<Impl>);
 diff --git a/src/platform/IosSupport.cpp b/src/platform/IosSupport.cpp
 new file mode 100644
-index 0000000..2a3003f
+index 0000000..54b5421
 --- /dev/null
 +++ b/src/platform/IosSupport.cpp
-@@ -0,0 +1,482 @@
+@@ -0,0 +1,510 @@
 +#include "platform/IosSupport.h"
 +#include "platform/IosTrackpad.h"
 +#include "ui/TouchInput.h"
 +#include "platform/McpServer.h"
++#include "ui/Updater.h"
 +
 +#include <juce_gui_basics/juce_gui_basics.h>
 +
@@ -323,6 +328,10 @@ index 0000000..2a3003f
 +#include <cstdint>
 +#include <cctype>
 +#include <vector>
++#include <thread>
++#if __APPLE__
++ #include <TargetConditionals.h>
++#endif
 +
 +#if JUCE_IOS
 + #include <csignal>
@@ -692,6 +701,41 @@ index 0000000..2a3003f
 +    }
 +};
 +
++#ifndef LYNX_IOS_BUILD_ID
++ #define LYNX_IOS_BUILD_ID ""
++#endif
++
++// at the start: when the release has a newer build than this one (its version.txt names the build), offer to install
++// it through LiveContainer (the same as Help > Check for updates...)
++void offerUpdate()
++{
++   #if ! TARGET_OS_SIMULATOR
++    const juce::String mine (LYNX_IOS_BUILD_ID);
++    if (mine.length() < 7)
++        return;
++    std::thread ([mine] {
++        const auto latest = juce::URL ("https://github.com/Amoo71/Apk/releases/download/lynx-ios-latest/version.txt?t="
++                                       + juce::String (juce::Time::currentTimeMillis()))
++                                .readEntireTextStream()
++                                .trim();
++        if (latest.length() < 7 || latest.length() > 64 || latest == mine)
++            return;
++        juce::MessageManager::callAsync ([] {
++            juce::AlertWindow::showAsync (juce::MessageBoxOptions()
++                                              .withIconType (juce::MessageBoxIconType::InfoIcon)
++                                              .withTitle (juce::CharPointer_UTF8 ("Update verf\xc3\xbcgbar"))
++                                              .withMessage (juce::CharPointer_UTF8 ("Eine neue Version von LYNX ist da. Jetzt \xc3\xbc" "ber LiveContainer installieren?"))
++                                              .withButton ("Installieren")
++                                              .withButton (juce::CharPointer_UTF8 ("Sp\xc3\xa4ter")),
++                                          [] (int result) {
++                                              if (result == 1)
++                                                  updater::checkNow();
++                                          });
++        });
++    }).detach();
++   #endif
++}
++
 +void installTrackpad()
 +{
 +    static bool done = false;
@@ -707,20 +751,8 @@ index 0000000..2a3003f
 +    // the touches reach LYNX as a mouse's (the trackpad), so its own touch mode stays off
 +    ui::touchmode::enabled() = false;
 +    ui::touchmode::asked() = true;
-+    // the window stays inside the safe area (Dynamic Island / notch / home bar), also after the phone is turned
-+    struct SafeAreaKeeper final : juce::Timer
-+    {
-+        void timerCallback() override
-+        {
-+            if (auto* w = mainWindow())
-+                if (const auto b = safeBounds(); ! b.isEmpty() && w->getBounds() != b)
-+                    w->setBounds (b);
-+        }
-+    };
-+    static SafeAreaKeeper safeKeeper;
-+    safeKeeper.timerCallback();
-+    safeKeeper.startTimer (500);
 +    mcp::start();
++    juce::Timer::callAfterDelay (4000, [] { offerUpdate(); });
 +
 +    static Pointer pointer;
 +    trackpad::Handler h;
@@ -762,7 +794,7 @@ index 0000000..2a3003f
 +        scale = 1.0f;
 +        if (const auto* display = desktop.getDisplays().getPrimaryDisplay())
 +        {
-+            const auto area = safeArea (*display); // in points at zoom 1, without the notch / Dynamic Island / home bar
++            const auto area = display->totalArea; // in points at zoom 1
 +            const auto w = (float) juce::jmax (area.getWidth(), area.getHeight());
 +            const auto h = (float) juce::jmin (area.getWidth(), area.getHeight());
 +            scale = juce::jmin (1.0f, w / 1280.0f, h / 720.0f);
@@ -877,10 +909,10 @@ index 0000000..8b53f00
 +} // namespace lynx::ios::trackpad
 diff --git a/src/platform/IosTrackpad.mm b/src/platform/IosTrackpad.mm
 new file mode 100644
-index 0000000..5ff1ded
+index 0000000..9ce7447
 --- /dev/null
 +++ b/src/platform/IosTrackpad.mm
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,391 @@
 +#include "platform/IosTrackpad.h"
 +
 +#import <UIKit/UIKit.h>
@@ -904,6 +936,7 @@ index 0000000..5ff1ded
 +constexpr CGFloat still = 10.0;                 // moved less than this (points): still a tap / a hold
 +constexpr CGFloat pinchLock = 0.10;             // two fingers: a pinch once their distance changed this much
 +constexpr CGFloat scrollLock = 8.0;             // two fingers: a scroll once they moved this far together
++constexpr CGFloat pointerScale = 0.45;          // the arrow's size (1: like a desktop pointer)
 +
 +} // namespace
 +
@@ -923,7 +956,7 @@ index 0000000..5ff1ded
 +@implementation LynxPointerView
 +- (instancetype) init
 +{
-+    self = [super initWithFrame: CGRectMake (0, 0, 22, 30)];
++    self = [super initWithFrame: CGRectMake (0, 0, 22 * pointerScale, 30 * pointerScale)];
 +    self.userInteractionEnabled = NO;
 +    self.backgroundColor = UIColor.clearColor;
 +    auto* arrow = [CAShapeLayer layer];
@@ -939,12 +972,13 @@ index 0000000..5ff1ded
 +    arrow.path = path.CGPath;
 +    arrow.fillColor = UIColor.whiteColor.CGColor;
 +    arrow.strokeColor = UIColor.blackColor.CGColor;
-+    arrow.lineWidth = 1.4;
++    arrow.lineWidth = 2.2;
 +    arrow.lineJoin = kCALineJoinRound;
 +    arrow.shadowColor = UIColor.blackColor.CGColor;
 +    arrow.shadowOpacity = 0.4f;
 +    arrow.shadowRadius = 2;
 +    arrow.shadowOffset = CGSizeMake (0, 1);
++    arrow.affineTransform = CGAffineTransformMakeScale (pointerScale, pointerScale);
 +    [self.layer addSublayer: arrow];
 +    return self;
 +}
@@ -994,7 +1028,7 @@ index 0000000..5ff1ded
 +
 +- (void) placePointer
 +{
-+    self.pointer.frame = CGRectMake (self.cursor.x - 1, self.cursor.y - 1, 22, 30);
++    self.pointer.frame = CGRectMake (self.cursor.x - pointerScale, self.cursor.y - pointerScale, 22 * pointerScale, 30 * pointerScale);
 +}
 +
 +- (void) send
@@ -1882,25 +1916,55 @@ index 0c940e2..b619e87 100644
      return xdgFolder ("XDG_CACHE_HOME", ".cache").getChildFile ("LYNX").getChildFile (name);
     #endif
 diff --git a/src/ui/MainComponent.cpp b/src/ui/MainComponent.cpp
-index 3d9fe94..1cb33f8 100644
+index 3d9fe94..2731e3d 100644
 --- a/src/ui/MainComponent.cpp
 +++ b/src/ui/MainComponent.cpp
-@@ -13805,9 +13805,15 @@ void MainComponent::applyMacMenu (bool install)
-         macMenu->commands().registerCommand (info);
-         appleMenuItems.addItem (std::move (settings));
-     }
+@@ -9599,14 +9599,20 @@ void MainComponent::timerCallback()
+ {
+     const auto remoteHistoryError = engine.getRemoteHistoryError();
+     const auto showRemote = (remoteui::enabled() || remoteui::active() || remoteHistoryError.isNotEmpty()) && ! demo::active(); // (round 190np: --demo hides it)
 +   #if JUCE_IOS
-+    // iOS has no system menu bar: the menus are always in the window's row (File, Edit, ..., Help)
-+    juce::ignoreUnused (install, mode, os);
-+    const auto hidden = false;
++    // (LYNX for iOS: remote control is the always-on MCP server's engine; its bar would only take room from the layout)
++    const auto showRemoteBar = showRemote && remoteHistoryError.isNotEmpty();
 +   #else
-     if (install && menusReady)
-         macMenu->install (macmenu::systemBar (mode, os), &appleMenuItems);
-     const auto hidden = ! macmenu::windowRow (mode, os);
++    const auto showRemoteBar = showRemote;
 +   #endif
-     if (hidden != menuRowHidden)
+     if (next3Card != nullptr && ++onboardingTicks % 15 == 0) // (round 190np: what the Next-3 items read from the view)
+         onboardingTick();
+     if (onboardingOn && ++windowTipTicks % 15 == 0 && (tipInsideAnchor || windowTipsPending())) // (round 190qx: the window tips)
+         windowTipTick();
+     remoteControlBar.setText (remoteHistoryError.isNotEmpty() ? remoteHistoryError : tr (remoteui::status()), juce::dontSendNotification);
+-    if (remoteControlBar.isVisible() != showRemote)
++    if (remoteControlBar.isVisible() != showRemoteBar)
      {
-         menuRowHidden = hidden;
+-        remoteControlBar.setVisible (showRemote);
++        remoteControlBar.setVisible (showRemoteBar);
+         resized();
+     }
+     const uitrace::Scope trace ("MainComponent timer", false);
+diff --git a/src/ui/Onboarding.cpp b/src/ui/Onboarding.cpp
+index 307a225..4638a12 100644
+--- a/src/ui/Onboarding.cpp
++++ b/src/ui/Onboarding.cpp
+@@ -1,3 +1,4 @@
++#include "platform/IosSupport.h"
+ #include "ui/Onboarding.h"
+ 
+ #include <map>
+@@ -481,7 +482,12 @@ public:
+ 
+     void resized() override
+     {
+-        const auto area = getLocalBounds().reduced (16);
++        auto area = getLocalBounds().reduced (16);
++       #if JUCE_IOS
++        // (clear of the Dynamic Island / notch and the home bar)
++        if (const auto safe = getLocalArea (nullptr, lynx::ios::safeBounds()); ! safe.isEmpty())
++            area = area.getIntersection (safe.reduced (8));
++       #endif
+         const auto width = juce::jmin (welcomeWidth, area.getWidth());
+         const auto height = juce::jmin (card.idealHeight (width, area.getHeight()), area.getHeight());
+         card.setBounds (area.withSizeKeepingCentre (width, height));
 diff --git a/src/ui/PianoRollComponent.h b/src/ui/PianoRollComponent.h
 index 6987fc8..494ce8f 100644
 --- a/src/ui/PianoRollComponent.h

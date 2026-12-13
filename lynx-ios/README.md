@@ -52,7 +52,7 @@ Diese Adresse als MCP-Server (Typ HTTP) im Client eintragen. Werkzeuge: `lynx_gu
 
 ## Update
 
-In der App: Hilfe › *Check for updates...* öffnet LiveContainer mit dem festen Release-Link
+Beim Start prüft die App, ob es einen neueren Build gibt, und fragt dann „Update verfügbar“. *Installieren* öffnet LiveContainer mit dem festen Release-Link
 (`livecontainer://install?url=...`), LiveContainer installiert die neueste Version (Dokumente bleiben).
 Ohne LiveContainer öffnet sich der Download-Link im Browser.
 
