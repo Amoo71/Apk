@@ -1,0 +1,43 @@
+# LYNX MCP relay (lynx-relay/): deploys the Cloudflare Worker that lets Claude in the cloud reach LYNX for iOS.
+# Needs the repository secrets CLOUDFLARE_API_TOKEN (template "Edit Cloudflare Workers") and CLOUDFLARE_ACCOUNT_ID;
+# without them the job only says so.
+name: Deploy LYNX MCP relay
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lynx-relay/**'
+      - '.github/workflows/lynx-relay.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the Cloudflare secrets
+        id: secrets
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [[ -n "$TOKEN" && -n "$ACCOUNT" ]]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not set: nothing deployed." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Deploy
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: lynx-relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx --yes wrangler@4 deploy 2>&1 | tee deploy.txt
+          url="$(grep -o 'https://[^ ]*workers.dev' deploy.txt | head -1)"
+          echo "Relay: $url  (write this into Documents/relay.txt in LYNX)" | tee -a "$GITHUB_STEP_SUMMARY"
