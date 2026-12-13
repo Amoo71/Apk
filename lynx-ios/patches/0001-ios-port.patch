@@ -1881,6 +1881,26 @@ index 0c940e2..b619e87 100644
     #else
      return xdgFolder ("XDG_CACHE_HOME", ".cache").getChildFile ("LYNX").getChildFile (name);
     #endif
+diff --git a/src/ui/MainComponent.cpp b/src/ui/MainComponent.cpp
+index 3d9fe94..1cb33f8 100644
+--- a/src/ui/MainComponent.cpp
++++ b/src/ui/MainComponent.cpp
+@@ -13805,9 +13805,15 @@ void MainComponent::applyMacMenu (bool install)
+         macMenu->commands().registerCommand (info);
+         appleMenuItems.addItem (std::move (settings));
+     }
++   #if JUCE_IOS
++    // iOS has no system menu bar: the menus are always in the window's row (File, Edit, ..., Help)
++    juce::ignoreUnused (install, mode, os);
++    const auto hidden = false;
++   #else
+     if (install && menusReady)
+         macMenu->install (macmenu::systemBar (mode, os), &appleMenuItems);
+     const auto hidden = ! macmenu::windowRow (mode, os);
++   #endif
+     if (hidden != menuRowHidden)
+     {
+         menuRowHidden = hidden;
 diff --git a/src/ui/PianoRollComponent.h b/src/ui/PianoRollComponent.h
 index 6987fc8..494ce8f 100644
 --- a/src/ui/PianoRollComponent.h
