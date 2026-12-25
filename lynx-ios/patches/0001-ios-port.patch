@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 2a67883..326a53d 100644
+index 2a67883..44654c6 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -5,6 +5,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
@@ -16,15 +16,16 @@ index 2a67883..326a53d 100644
  # The release stage (round 190vr): 0.1.34 is the first beta ("LYNX SHARE 0.1.34 beta", tag v0.1.34-beta). The app's
  # own version stays the bare number above (savedBy stamps, crash reports, the update check, live sessions); the stage
  # names the release tag, the package files (LYNX-<version>-<stage>-...) and the site's Updates anchor (#v<version>-<stage>).
-@@ -284,6 +291,7 @@ add_library(lynx_core STATIC
+@@ -284,6 +291,8 @@ add_library(lynx_core STATIC
      src/core/NewtoneFx.cpp
      src/core/EdisonFx.cpp
      src/core/MixSuite.cpp
 +    src/core/TechnoSuite.cpp # LYNX Techno (LYNX for iOS)
++    src/core/TechnoSynths.cpp # LYNX Techno synths (LYNX for iOS)
      src/core/EmberClassic.cpp
      src/core/VoxStrip.cpp
      src/core/RhythmPan.cpp
-@@ -613,6 +621,21 @@ if(LYNX_BUILD_APP)
+@@ -613,6 +622,21 @@ if(LYNX_BUILD_APP)
          lynx_patch_juce("${juce_SOURCE_DIR}")
      endif()
  
@@ -46,7 +47,7 @@ index 2a67883..326a53d 100644
      juce_add_gui_app(LYNX
          PRODUCT_NAME "LYNX"
          COMPANY_NAME "Ka1-S"
-@@ -627,10 +650,12 @@ if(LYNX_BUILD_APP)
+@@ -627,10 +651,12 @@ if(LYNX_BUILD_APP)
          MICROPHONE_PERMISSION_TEXT "LYNX SHARE records audio from your microphone or audio interface when you arm a track and press Record."
          DOCUMENT_EXTENSIONS lynx flp mid
          HARDENED_RUNTIME_ENABLED FALSE
@@ -60,7 +61,7 @@ index 2a67883..326a53d 100644
          src/platform/FileTypes.cpp
          src/platform/CrashGuard.cpp
          src/platform/Paths.cpp
-@@ -926,9 +951,9 @@ if(LYNX_BUILD_APP)
+@@ -926,9 +952,9 @@ if(LYNX_BUILD_APP)
      target_compile_definitions(LYNX PRIVATE
          JUCE_WEB_BROWSER=0
          JUCE_USE_CURL=0
@@ -72,7 +73,7 @@ index 2a67883..326a53d 100644
          # MP3 is read by LYNX (src/engine/Mp3Format, minimp3; round 157b), not by JUCE's MP3AudioFormat
          JUCE_USE_MP3AUDIOFORMAT=0
          JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LYNX,JUCE_PRODUCT_NAME>"
-@@ -943,6 +968,28 @@ if(LYNX_BUILD_APP)
+@@ -943,6 +969,28 @@ if(LYNX_BUILD_APP)
          target_link_libraries(LYNX PRIVATE ws2_32 iphlpapi) # Ableton Link's sockets and network interfaces (round 190gl)
          # the system's video decoder (round 174d) and AAC encoder (M4A export, engine/AacEncoderWindows.cpp)
          target_link_libraries(LYNX PRIVATE mfplat mfreadwrite mfuuid propsys)
@@ -101,7 +102,7 @@ index 2a67883..326a53d 100644
      elseif(APPLE)
          target_compile_definitions(LYNX PRIVATE JUCE_PLUGINHOST_AU=1)
          # the system's video decoder (round 174d, ui/VideoMediaMac.mm; manual retain / release)
-@@ -1005,7 +1052,7 @@ if(LYNX_BUILD_APP)
+@@ -1005,7 +1053,7 @@ if(LYNX_BUILD_APP)
      # LTO for the shipped app; the Tests workflow builds without it (round speed185a: the LTO link was 7 of the 8.5
      # minutes of a cached CI App build). -DLYNX_LTO=OFF
      option(LYNX_LTO "Link the app with link-time optimisation" ON)
@@ -284,11 +285,112 @@ index e141356..707ed74 100644
          case EffectKind::rackMixer: return rack::makeChainMixer(); // a rack chain's mixer (round 183c)
          case EffectKind::edison: return std::make_unique<edisonfx::Processor>(); // without its slot: nothing to play (round 190cd)
          case EffectKind::lynxTune: return lynxtune::make(); // LYNX's own pitch corrector (REA_rodada95)
+diff --git a/src/core/GeneratorPresets.cpp b/src/core/GeneratorPresets.cpp
+index 054fcf1..e7d276a 100644
+--- a/src/core/GeneratorPresets.cpp
++++ b/src/core/GeneratorPresets.cpp
+@@ -78,6 +78,11 @@ constexpr std::pair<InstrumentKind, const char*> ids[] = {
+     { InstrumentKind::helix, "helix" },
+     { InstrumentKind::braid, "braid" },
+     { InstrumentKind::lynxModel, "lynxmodel" },
++    { InstrumentKind::acidLine, "acidline" },
++    { InstrumentKind::raveStab, "ravestab" },
++    { InstrumentKind::subPulse, "subpulse" },
++    { InstrumentKind::reeseBass, "reesebass" },
++    { InstrumentKind::velvetPoly, "velvetpoly" },
+ };
+ 
+ constexpr const char* b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+diff --git a/src/core/Instruments.cpp b/src/core/Instruments.cpp
+index b93d442..2968251 100644
+--- a/src/core/Instruments.cpp
++++ b/src/core/Instruments.cpp
+@@ -1,3 +1,4 @@
++#include "core/TechnoSynths.h"
+ #include "core/FruityDance.h"
+ #include "core/FruitySlicer.h"
+ #include "core/Instruments.h"
+@@ -371,6 +372,11 @@ private:
+             case InstrumentKind::helix:
+             case InstrumentKind::braid:
+             case InstrumentKind::lynxModel:
++            case InstrumentKind::acidLine:
++            case InstrumentKind::raveStab:
++            case InstrumentKind::subPulse:
++            case InstrumentKind::reeseBass:
++            case InstrumentKind::velvetPoly:
+             case InstrumentKind::drumaxx:
+             case InstrumentKind::slayer:
+             case InstrumentKind::fruitydance:
+@@ -4755,6 +4761,8 @@ std::unique_ptr<Instrument> makeInstrument (InstrumentKind kind, std::shared_ptr
+         return makeHelixInstrument();
+     if (kind == InstrumentKind::braid) // round 190ko
+         return makeBraidInstrument();
++    if (technosynth::isTechnoSynth (kind)) // LYNX for iOS
++        return technosynth::makeInstrument (kind);
+     if (kind == InstrumentKind::lynxModel) // round 190ni
+         return makeLynxModelInstrument();
+     if (kind == InstrumentKind::drumaxx)
+diff --git a/src/core/ModelParamList.inc b/src/core/ModelParamList.inc
+index 38f6e88..4fdc7b6 100644
+--- a/src/core/ModelParamList.inc
++++ b/src/core/ModelParamList.inc
+@@ -34,3 +34,8 @@ LYNX_MODEL_PARAMS (snare, snareModelTable)                     // round 190sy
+ LYNX_MODEL_PARAMS (clap, clapModelTable)                       // round 190sy
+ LYNX_MODEL_PARAMS (hat, hatModelTable)                         // round 190sy
+ LYNX_MODEL_PARAMS (slicex, slicexModelTable)                   // round 190ti (core/SlicexInstrument.h: the masters)
++LYNX_MODEL_PARAMS (acidLine, acidLineModelTable) // LYNX Techno (core/TechnoSynths.h)
++LYNX_MODEL_PARAMS (raveStab, raveStabModelTable) // LYNX Techno (core/TechnoSynths.h)
++LYNX_MODEL_PARAMS (subPulse, subPulseModelTable) // LYNX Techno (core/TechnoSynths.h)
++LYNX_MODEL_PARAMS (reeseBass, reeseBassModelTable) // LYNX Techno (core/TechnoSynths.h)
++LYNX_MODEL_PARAMS (velvetPoly, velvetPolyModelTable) // LYNX Techno (core/TechnoSynths.h)
+diff --git a/src/core/ModelParams.cpp b/src/core/ModelParams.cpp
+index 9993ab5..fe7b95f 100644
+--- a/src/core/ModelParams.cpp
++++ b/src/core/ModelParams.cpp
+@@ -19,6 +19,7 @@
+ #include "core/Sawer.h"
+ #include "core/SlicexInstrument.h"
+ #include "core/Toxic.h"
++#include "core/TechnoSynths.h"
+ #include "core/TransistorBass.h"
+ 
+ namespace lynx::modelparams
+diff --git a/src/core/NativeEngines.cpp b/src/core/NativeEngines.cpp
+index 4f1ed59..80c7e56 100644
+--- a/src/core/NativeEngines.cpp
++++ b/src/core/NativeEngines.cpp
+@@ -158,6 +158,11 @@ const std::vector<InstrumentEngine>& instrumentEngines()
+         { InstrumentKind::helix, "Helix", "", own, false }, // (round 190ja: LYNX's own wavetable synth, plays from its defaults)
+         { InstrumentKind::braid, "Braid", "", own, false }, // (round 190ko: LYNX's own two-engine macro synth, plays from its defaults)
+         { InstrumentKind::lynxModel, "LYNX Model", "", own, false }, // (round 190ni: LYNX's own physical models, from its bank's Marimba)
++        { InstrumentKind::acidLine, "Acid Line", "", own, false },
++        { InstrumentKind::raveStab, "Rave Stab", "", own, false },
++        { InstrumentKind::subPulse, "Sub Pulse", "", own, false },
++        { InstrumentKind::reeseBass, "Reese Bass", "", own, false },
++        { InstrumentKind::velvetPoly, "Velvet Poly", "", own, false }, // (LYNX Techno synths, LYNX for iOS)
+         { InstrumentKind::dx10, "Fruity DX10", "Fruity DX10", own, false },
+         { InstrumentKind::plucked, "Plucked!", "Plucked!", own, false },
+         { InstrumentKind::sawer, "Sawer", "Sawer", own, false },
 diff --git a/src/core/Song.h b/src/core/Song.h
-index f5791b3..5678ee1 100644
+index f5791b3..961c39a 100644
 --- a/src/core/Song.h
 +++ b/src/core/Song.h
-@@ -1347,10 +1347,12 @@ enum class EffectKind : std::uint8_t
+@@ -194,6 +194,13 @@ enum class InstrumentKind : std::uint8_t
+     lynxModel       // LYNX Model (round 190ni, core/physmod/LynxModel.h): LYNX's own physical-modelling instrument (mallets on
+                     // a modal core: marimba, vibraphone, xylophone, glockenspiel, tubular bells, kalimba); its knobs in
+                     // modelParams (lm::stateSize, the units of lm::p), the instrument's fitted tables compiled in
++    ,
++    // LYNX Techno synths (LYNX for iOS, core/TechnoSynths.h): basslines and melodies, their knobs in modelParams
++    acidLine,
++    raveStab,
++    subPulse,
++    reeseBass,
++    velvetPoly
+ };
+ 
+ // External plugin: format identifier (the app knows how to find the file) + saved state.
+@@ -1347,10 +1354,12 @@ enum class EffectKind : std::uint8_t
      platter,         // LYNX's record-wear effect (round 190kk, core/Platter.h): tracing / pinch distortion on a band, crackle; Live's Vinyl Distortion imports onto it
      timeprism,       // LYNX's spectral freezer and delay (round 190ko, core/Timeprism.h); Live's Spectral Time imports onto it
      harmonia,        // LYNX's spectral resonator (round 190ko, core/Harmonia.h): a bank of partials the input's spectrum excites; Live's Spectral Resonator imports onto it
@@ -1462,6 +1564,1006 @@ index 0000000..bb45f26
 +std::string paramText (EffectKind kind, int param, float value01, double bpm);
 +std::unique_ptr<Effect> make (EffectKind kind);
 +} // namespace lynx::techno
+diff --git a/src/core/TechnoSynths.cpp b/src/core/TechnoSynths.cpp
+new file mode 100644
+index 0000000..af238c7
+--- /dev/null
++++ b/src/core/TechnoSynths.cpp
+@@ -0,0 +1,943 @@
++#include "core/TechnoSynths.h"
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cmath>
++#include <cstdint>
++#include <optional>
++#include <string>
++
++#include "core/Instruments.h"
++#include "core/ModelParams.h"
++
++namespace lynx
++{
++namespace technosynth
++{
++namespace
++{
++constexpr double twoPi = 6.283185307179586476925286766559;
++constexpr int maxParams = 24;
++
++// ---- the parameter tables -----------------------------------------------------------------------------------------
++
++std::string sawSquare (int u) { return u == 0 ? "Saw" : "Square"; }
++std::string subWaves (int u) { return u == 0 ? "Sine" : u == 1 ? "Triangle" : "Square"; }
++std::string polyWaves (int u)
++{
++    static const char* const n[] = { "Saw", "Square", "Pulse", "Triangle", "Sine" };
++    return n[std::clamp (u, 0, 4)];
++}
++std::string chords (int u)
++{
++    static const char* const n[] = { "Single", "Minor", "Major", "Minor 7", "Fifth", "Octaves" };
++    return n[std::clamp (u, 0, 5)];
++}
++
++EngineParam knob (int index, const char* name, float low, float high, bool stepped = false)
++{
++    EngineParam p;
++    p.index = index;
++    p.name = name;
++    p.low = low;
++    p.high = high;
++    p.stepped = stepped;
++    return p;
++}
++
++EngineParam menu (int index, const char* name, int options, std::string (*text) (int))
++{
++    EngineParam p;
++    p.index = index;
++    p.name = name;
++    p.low = 0.0f;
++    p.high = 1.0f;
++    p.unitLow = 0;
++    p.unitHigh = options - 1;
++    p.unitText = text;
++    return p;
++}
++
++struct Kind
++{
++    std::vector<EngineParam> params;
++    std::vector<float> defaults; // raw
++};
++
++float unitDefault (const EngineParam& p, int unit) { return p.rawOfUnit (unit); }
++
++namespace acid
++{
++enum { wave, tuning, cutoff, resonance, envMod, decay, accent, slide, drive, volume, count };
++}
++namespace stab
++{
++enum { chord, detune, wave, cutoff, resonance, envAmount, decay, release, drive, width, volume, count };
++}
++namespace sub
++{
++enum { wave, octave, pitchEnv, pitchDecay, click, decay, sustain, release, drive, lowpass, glide, volume, count };
++}
++namespace reese
++{
++enum { detune, voices, drift, cutoff, resonance, envAmount, sub, attack, release, drive, width, glide, volume, count };
++}
++namespace poly
++{
++enum { wave1, wave2, semi2, detune2, mix, pulseWidth, pwm, cutoff, resonance, envAmount, fAttack, fDecay, fSustain, fRelease,
++       attack, decay, sustain, release, vibrato, glide, volume, count };
++}
++
++const Kind& acidKind()
++{
++    static const Kind k = [] {
++        Kind k;
++        auto& p = k.params;
++        p.push_back (menu (acid::wave, "Waveform", 2, &sawSquare));
++        p.push_back (knob (acid::tuning, "Tuning", -12.0f, 12.0f, true));
++        p.push_back (knob (acid::cutoff, "Cutoff", 30.0f, 8000.0f));
++        p.push_back (knob (acid::resonance, "Resonance", 0.0f, 100.0f));
++        p.push_back (knob (acid::envMod, "Env mod", 0.0f, 100.0f));
++        p.push_back (knob (acid::decay, "Decay", 80.0f, 2500.0f));
++        p.push_back (knob (acid::accent, "Accent", 0.0f, 100.0f));
++        p.push_back (knob (acid::slide, "Slide time", 10.0f, 300.0f));
++        p.push_back (knob (acid::drive, "Drive", 0.0f, 100.0f));
++        p.push_back (knob (acid::volume, "Volume", 0.0f, 100.0f));
++        k.defaults = { 0.0f, 0.0f, 420.0f, 72.0f, 62.0f, 380.0f, 60.0f, 60.0f, 30.0f, 80.0f };
++        return k;
++    }();
++    return k;
++}
++
++const Kind& stabKind()
++{
++    static const Kind k = [] {
++        Kind k;
++        auto& p = k.params;
++        p.push_back (menu (stab::chord, "Chord", 6, &chords));
++        p.push_back (knob (stab::detune, "Detune", 0.0f, 50.0f));
++        p.push_back (menu (stab::wave, "Waveform", 2, &sawSquare));
++        p.push_back (knob (stab::cutoff, "Cutoff", 100.0f, 15000.0f));
++        p.push_back (knob (stab::resonance, "Resonance", 0.0f, 100.0f));
++        p.push_back (knob (stab::envAmount, "Env amount", 0.0f, 100.0f));
++        p.push_back (knob (stab::decay, "Decay", 40.0f, 2500.0f));
++        p.push_back (knob (stab::release, "Release", 10.0f, 2000.0f));
++        p.push_back (knob (stab::drive, "Drive", 0.0f, 100.0f));
++        p.push_back (knob (stab::width, "Width", 0.0f, 100.0f));
++        p.push_back (knob (stab::volume, "Volume", 0.0f, 100.0f));
++        k.defaults = { unitDefault (p[0], 1), 14.0f, 0.0f, 2600.0f, 25.0f, 55.0f, 380.0f, 220.0f, 20.0f, 60.0f, 70.0f };
++        return k;
++    }();
++    return k;
++}
++
++const Kind& subKind()
++{
++    static const Kind k = [] {
++        Kind k;
++        auto& p = k.params;
++        p.push_back (menu (sub::wave, "Waveform", 3, &subWaves));
++        p.push_back (knob (sub::octave, "Octave", -2.0f, 1.0f, true));
++        p.push_back (knob (sub::pitchEnv, "Pitch drop", 0.0f, 24.0f));
++        p.push_back (knob (sub::pitchDecay, "Drop time", 5.0f, 300.0f));
++        p.push_back (knob (sub::click, "Click", 0.0f, 100.0f));
++        p.push_back (knob (sub::decay, "Decay", 30.0f, 4000.0f));
++        p.push_back (knob (sub::sustain, "Sustain", 0.0f, 100.0f));
++        p.push_back (knob (sub::release, "Release", 10.0f, 1500.0f));
++        p.push_back (knob (sub::drive, "Drive", 0.0f, 100.0f));
++        p.push_back (knob (sub::lowpass, "Low-pass", 60.0f, 8000.0f));
++        p.push_back (knob (sub::glide, "Glide", 0.0f, 500.0f));
++        p.push_back (knob (sub::volume, "Volume", 0.0f, 100.0f));
++        k.defaults = { 0.0f, 0.0f, 7.0f, 40.0f, 25.0f, 700.0f, 45.0f, 120.0f, 25.0f, 1500.0f, 0.0f, 80.0f };
++        return k;
++    }();
++    return k;
++}
++
++const Kind& reeseKind()
++{
++    static const Kind k = [] {
++        Kind k;
++        auto& p = k.params;
++        p.push_back (knob (reese::detune, "Detune", 0.0f, 60.0f));
++        p.push_back (knob (reese::voices, "Voices", 2.0f, 7.0f, true));
++        p.push_back (knob (reese::drift, "Drift", 0.0f, 100.0f));
++        p.push_back (knob (reese::cutoff, "Cutoff", 60.0f, 12000.0f));
++        p.push_back (knob (reese::resonance, "Resonance", 0.0f, 100.0f));
++        p.push_back (knob (reese::envAmount, "Env amount", 0.0f, 100.0f));
++        p.push_back (knob (reese::sub, "Sub", 0.0f, 100.0f));
++        p.push_back (knob (reese::attack, "Attack", 1.0f, 2000.0f));
++        p.push_back (knob (reese::release, "Release", 10.0f, 2000.0f));
++        p.push_back (knob (reese::drive, "Drive", 0.0f, 100.0f));
++        p.push_back (knob (reese::width, "Width", 0.0f, 100.0f));
++        p.push_back (knob (reese::glide, "Glide", 0.0f, 500.0f));
++        p.push_back (knob (reese::volume, "Volume", 0.0f, 100.0f));
++        k.defaults = { 18.0f, 4.0f, 40.0f, 900.0f, 20.0f, 25.0f, 50.0f, 5.0f, 150.0f, 35.0f, 70.0f, 30.0f, 75.0f };
++        return k;
++    }();
++    return k;
++}
++
++const Kind& polyKind()
++{
++    static const Kind k = [] {
++        Kind k;
++        auto& p = k.params;
++        p.push_back (menu (poly::wave1, "Osc 1 wave", 5, &polyWaves));
++        p.push_back (menu (poly::wave2, "Osc 2 wave", 5, &polyWaves));
++        p.push_back (knob (poly::semi2, "Osc 2 semitones", -24.0f, 24.0f, true));
++        p.push_back (knob (poly::detune2, "Osc 2 detune", -50.0f, 50.0f));
++        p.push_back (knob (poly::mix, "Osc mix", 0.0f, 100.0f));
++        p.push_back (knob (poly::pulseWidth, "Pulse width", 5.0f, 95.0f));
++        p.push_back (knob (poly::pwm, "PWM", 0.0f, 100.0f));
++        p.push_back (knob (poly::cutoff, "Cutoff", 40.0f, 18000.0f));
++        p.push_back (knob (poly::resonance, "Resonance", 0.0f, 100.0f));
++        p.push_back (knob (poly::envAmount, "Filter env", 0.0f, 100.0f));
++        p.push_back (knob (poly::fAttack, "Filter attack", 1.0f, 5000.0f));
++        p.push_back (knob (poly::fDecay, "Filter decay", 1.0f, 5000.0f));
++        p.push_back (knob (poly::fSustain, "Filter sustain", 0.0f, 100.0f));
++        p.push_back (knob (poly::fRelease, "Filter release", 1.0f, 5000.0f));
++        p.push_back (knob (poly::attack, "Attack", 1.0f, 5000.0f));
++        p.push_back (knob (poly::decay, "Decay", 1.0f, 5000.0f));
++        p.push_back (knob (poly::sustain, "Sustain", 0.0f, 100.0f));
++        p.push_back (knob (poly::release, "Release", 1.0f, 5000.0f));
++        p.push_back (knob (poly::vibrato, "Vibrato", 0.0f, 100.0f));
++        p.push_back (knob (poly::glide, "Glide", 0.0f, 1000.0f));
++        p.push_back (knob (poly::volume, "Volume", 0.0f, 100.0f));
++        k.defaults = { 0.0f, unitDefault (p[1], 2), 0.0f, 7.0f, 45.0f, 50.0f, 30.0f, 3200.0f, 15.0f, 40.0f, 5.0f, 450.0f, 30.0f, 400.0f,
++                       5.0f, 600.0f, 70.0f, 400.0f, 0.0f, 0.0f, 70.0f };
++        return k;
++    }();
++    return k;
++}
++
++const Kind* kindOf (InstrumentKind kind) noexcept
++{
++    switch (kind)
++    {
++        case InstrumentKind::acidLine: return &acidKind();
++        case InstrumentKind::raveStab: return &stabKind();
++        case InstrumentKind::subPulse: return &subKind();
++        case InstrumentKind::reeseBass: return &reeseKind();
++        case InstrumentKind::velvetPoly: return &polyKind();
++        default: return nullptr;
++    }
++}
++
++// ---- the voice settings every kind fills in -----------------------------------------------------------------------
++
++enum Wave { saw, square, pulse, triangle, sine };
++
++struct Settings
++{
++    int wave1 = saw, wave2 = saw;
++    double mix2 = 0.0, semi2 = 0.0, cents2 = 0.0, subLevel = 0.0, octave = 0.0, tuning = 0.0;
++    int unison = 1;
++    double unisonCents = 0.0, drift = 0.0, width = 0.0, pulseWidth = 0.5, pwm = 0.0;
++    std::array<double, 4> chord { 0, 0, 0, 0 };
++    int chordNotes = 1;
++    double cutoff = 1000.0, resonance = 0.0, envOctaves = 0.0, keyTrack = 0.5, filterOn = 1.0;
++    double fa = 0.003, fd = 0.4, fs = 0.0, fr = 0.4; // seconds, sustain 0..1
++    double aa = 0.002, ad = 1.0, as = 1.0, ar = 0.01;
++    double drive = 0.0; // dB before the filter
++    double glide = 0.0; // seconds (every note) ...
++    double slide = 0.0; // ... or only overlapping notes (acid slide)
++    bool mono = false;
++    double accent = 0.0;
++    double pitchDrop = 0.0, dropTime = 0.05, click = 0.0;
++    double vibrato = 0.0; // cents
++    double level = 1.0;
++};
++
++double ms (float v) { return std::max (0.0005, (double) v / 1000.0); }
++double pc (float v) { return (double) v / 100.0; }
++
++Settings settingsOf (InstrumentKind kind, const float* v)
++{
++    Settings s;
++    const auto* k = kindOf (kind);
++    if (k == nullptr)
++        return s;
++    const auto unit = [&] (int i) { return k->params[(std::size_t) i].unitOf (v[i]); };
++    switch (kind)
++    {
++        case InstrumentKind::acidLine:
++            s.mono = true;
++            s.wave1 = unit (acid::wave) == 0 ? saw : square;
++            s.tuning = v[acid::tuning];
++            s.cutoff = v[acid::cutoff];
++            s.resonance = pc (v[acid::resonance]) * 0.97;
++            s.envOctaves = pc (v[acid::envMod]) * 5.0;
++            s.keyTrack = 0.3;
++            s.fa = 0.002, s.fd = ms (v[acid::decay]), s.fs = 0.0, s.fr = s.fd;
++            s.aa = 0.002, s.ad = 3.0, s.as = 0.85, s.ar = 0.012;
++            s.accent = pc (v[acid::accent]);
++            s.slide = ms (v[acid::slide]);
++            s.drive = pc (v[acid::drive]) * 24.0;
++            s.level = pc (v[acid::volume]) * 0.6;
++            break;
++        case InstrumentKind::raveStab:
++        {
++            static const std::array<std::array<double, 4>, 6> shapes { { { 0, 0, 0, 0 }, { 0, 3, 7, 12 }, { 0, 4, 7, 12 }, { 0, 3, 7, 10 },
++                                                                         { 0, 7, 12, 0 }, { -12, 0, 12, 0 } } };
++            static const int counts[] = { 1, 4, 4, 4, 3, 3 };
++            const auto c = std::clamp (unit (stab::chord), 0, 5);
++            s.chord = shapes[(std::size_t) c];
++            s.chordNotes = counts[c];
++            s.unison = 2;
++            s.unisonCents = v[stab::detune];
++            s.wave1 = unit (stab::wave) == 0 ? saw : square;
++            s.cutoff = v[stab::cutoff];
++            s.resonance = pc (v[stab::resonance]) * 0.9;
++            s.envOctaves = pc (v[stab::envAmount]) * 5.0;
++            s.fa = 0.001, s.fd = ms (v[stab::decay]), s.fs = 0.0, s.fr = ms (v[stab::release]);
++            s.aa = 0.001, s.ad = ms (v[stab::decay]) * 1.6, s.as = 0.0, s.ar = ms (v[stab::release]);
++            s.drive = pc (v[stab::drive]) * 18.0;
++            s.width = pc (v[stab::width]);
++            s.level = pc (v[stab::volume]) * 0.6 / std::sqrt ((double) s.chordNotes);
++            break;
++        }
++        case InstrumentKind::subPulse:
++            s.mono = true;
++            s.wave1 = unit (sub::wave) == 0 ? sine : unit (sub::wave) == 1 ? triangle : square;
++            s.octave = std::round (v[sub::octave]);
++            s.pitchDrop = v[sub::pitchEnv];
++            s.dropTime = ms (v[sub::pitchDecay]);
++            s.click = pc (v[sub::click]);
++            s.aa = 0.001, s.ad = ms (v[sub::decay]), s.as = pc (v[sub::sustain]), s.ar = ms (v[sub::release]);
++            s.drive = pc (v[sub::drive]) * 18.0;
++            s.cutoff = v[sub::lowpass];
++            s.resonance = 0.1;
++            s.keyTrack = 0.0;
++            s.glide = (double) v[sub::glide] / 1000.0;
++            s.level = pc (v[sub::volume]);
++            break;
++        case InstrumentKind::reeseBass:
++            s.mono = true;
++            s.wave1 = saw;
++            s.unisonCents = v[reese::detune];
++            s.unison = std::clamp ((int) std::lround (v[reese::voices]), 2, 7);
++            s.drift = pc (v[reese::drift]);
++            s.cutoff = v[reese::cutoff];
++            s.resonance = pc (v[reese::resonance]) * 0.9;
++            s.envOctaves = pc (v[reese::envAmount]) * 3.0;
++            s.subLevel = pc (v[reese::sub]);
++            s.fa = ms (v[reese::attack]), s.fd = 0.6, s.fs = 0.35, s.fr = ms (v[reese::release]);
++            s.aa = ms (v[reese::attack]), s.ad = 1.0, s.as = 1.0, s.ar = ms (v[reese::release]);
++            s.drive = pc (v[reese::drive]) * 24.0;
++            s.width = pc (v[reese::width]);
++            s.glide = (double) v[reese::glide] / 1000.0;
++            s.level = pc (v[reese::volume]) * 0.8;
++            break;
++        case InstrumentKind::velvetPoly:
++            s.wave1 = std::clamp (unit (poly::wave1), 0, 4);
++            s.wave2 = std::clamp (unit (poly::wave2), 0, 4);
++            s.semi2 = std::round (v[poly::semi2]);
++            s.cents2 = v[poly::detune2];
++            s.mix2 = pc (v[poly::mix]);
++            s.pulseWidth = pc (v[poly::pulseWidth]);
++            s.pwm = pc (v[poly::pwm]);
++            s.cutoff = v[poly::cutoff];
++            s.resonance = pc (v[poly::resonance]) * 0.95;
++            s.envOctaves = pc (v[poly::envAmount]) * 5.0;
++            s.fa = ms (v[poly::fAttack]), s.fd = ms (v[poly::fDecay]), s.fs = pc (v[poly::fSustain]), s.fr = ms (v[poly::fRelease]);
++            s.aa = ms (v[poly::attack]), s.ad = ms (v[poly::decay]), s.as = pc (v[poly::sustain]), s.ar = ms (v[poly::release]);
++            s.vibrato = pc (v[poly::vibrato]) * 40.0;
++            s.glide = (double) v[poly::glide] / 1000.0;
++            s.width = 0.35;
++            s.level = pc (v[poly::volume]) * 0.45;
++            break;
++        default:
++            break;
++    }
++    return s;
++}
++
++// ---- DSP ------------------------------------------------------------------------------------------------------------
++
++double polyBlep (double t, double dt) noexcept
++{
++    if (t < dt)
++    {
++        t /= dt;
++        return t + t - t * t - 1.0;
++    }
++    if (t > 1.0 - dt)
++    {
++        t = (t - 1.0) / dt;
++        return t * t + t + t + 1.0;
++    }
++    return 0.0;
++}
++
++double oscillator (int wave, double t, double dt, double pw) noexcept
++{
++    switch (wave)
++    {
++        case saw: return 2.0 * t - 1.0 - polyBlep (t, dt);
++        case square:
++        case pulse:
++        {
++            const auto w = wave == square ? 0.5 : std::clamp (pw, 0.05, 0.95);
++            auto t2 = t + (1.0 - w);
++            if (t2 >= 1.0)
++                t2 -= 1.0;
++            return (t < w ? 1.0 : -1.0) + polyBlep (t, dt) - polyBlep (t2, dt);
++        }
++        case triangle: return 1.0 - 4.0 * std::abs (t - 0.5);
++        default: return std::sin (twoPi * t);
++    }
++}
++
++double softClip (double x) noexcept
++{
++    x = std::clamp (x, -4.5, 4.5);
++    const auto x2 = x * x;
++    return x * (27.0 + x2) / (27.0 + 9.0 * x2);
++}
++
++struct Envelope
++{
++    enum Stage { off, attack, decay, sustain, release } stage = off;
++    double value = 0.0;
++    void start() noexcept { stage = attack; }
++    void stop() noexcept
++    {
++        if (stage != off)
++            stage = release;
++    }
++    double next (double a, double d, double s, double r, double rate) noexcept
++    {
++        switch (stage)
++        {
++            case attack:
++                value += 1.0 / (a * rate);
++                if (value >= 1.0)
++                {
++                    value = 1.0;
++                    stage = decay;
++                }
++                break;
++            case decay:
++                value = s + (value - s) * std::exp (-6.9 / (d * rate));
++                if (value - s < 1.0e-4)
++                    stage = s > 0.0 ? sustain : (value = 0.0, off);
++                break;
++            case sustain: value = s; break;
++            case release:
++                value *= std::exp (-6.9 / (r * rate));
++                if (value < 1.0e-5)
++                {
++                    value = 0.0;
++                    stage = off;
++                }
++                break;
++            case off: value = 0.0; break;
++        }
++        return value;
++    }
++};
++
++struct Ladder
++{
++    std::array<double, 4> s {};
++    double run (double x, double g, double k) noexcept
++    {
++        const auto u = softClip (x - k * s[3]);
++        s[0] += g * (u - s[0]);
++        s[1] += g * (s[0] - s[1]);
++        s[2] += g * (s[1] - s[2]);
++        s[3] += g * (s[2] - s[3]);
++        return s[3] * (1.0 + 0.6 * k);
++    }
++    void reset() noexcept { s.fill (0.0); }
++};
++
++constexpr int maxVoices = 8;
++constexpr int maxOscs = 8;
++
++struct Voice
++{
++    bool active = false;
++    int key = 60;
++    double velocity = 1.0, accent = 0.0;
++    double pitch = 60.0, target = 60.0, glideCoeff = 0.0; // semitones
++    double dropEnv = 0.0, clickEnv = 0.0;
++    std::uint64_t age = 0;
++    std::array<double, maxOscs * 4> phases {};
++    std::array<double, 4> phases2 {};
++    double subPhase = 0.0;
++    std::array<double, maxOscs> driftPhase {};
++    Envelope fenv, aenv;
++    std::array<Ladder, 2> filters;
++    bool releasing() const noexcept { return aenv.stage == Envelope::release || aenv.stage == Envelope::off; }
++};
++
++class Engine
++{
++public:
++    explicit Engine (InstrumentKind k) : kind (k) {}
++    void prepare (double r) noexcept
++    {
++        rate = r;
++        reset();
++    }
++    void reset() noexcept
++    {
++        for (auto& v : voices)
++        {
++            v.active = false;
++            v.fenv = {};
++            v.aenv = {};
++            for (auto& f : v.filters)
++                f.reset();
++        }
++        held = 0;
++    }
++    void setSettings (const Settings& s) noexcept { settings = s; }
++    void setPitchOffset (double semitones) noexcept { pitchOffset = semitones; }
++    void setBend (double semitones) noexcept { bend = semitones; }
++
++    void noteOn (int key, float velocity, double cents) noexcept
++    {
++        const auto& s = settings;
++        const auto pitch = (double) key + cents * 0.01;
++        if (s.mono)
++        {
++            auto& v = voices[0];
++            const bool legato = held > 0 && v.active && ! v.releasing();
++            pushHeld (key);
++            v.key = key;
++            v.target = pitch;
++            const auto glideTime = legato && s.slide > 0.0 ? s.slide : s.glide;
++            if (! v.active || glideTime <= 0.0)
++                v.pitch = pitch;
++            v.glideCoeff = glideTime > 0.0 ? std::exp (-1.0 / (glideTime * 0.33 * rate)) : 0.0;
++            if (legato && s.slide > 0.0)
++                return; // (an acid slide: the note glides on, without a new attack)
++            start (v, velocity);
++            return;
++        }
++        // poly: a free voice, else the one released longest ago, else the oldest
++        Voice* chosen = nullptr;
++        for (auto& v : voices)
++            if (! v.active)
++            {
++                chosen = &v;
++                break;
++            }
++        if (chosen == nullptr)
++            for (auto& v : voices)
++                if (v.releasing() && (chosen == nullptr || v.aenv.value < chosen->aenv.value))
++                    chosen = &v;
++        if (chosen == nullptr)
++            for (auto& v : voices)
++                if (chosen == nullptr || v.age < chosen->age)
++                    chosen = &v;
++        auto& v = *chosen;
++        const auto from = lastPitch;
++        v.key = key;
++        v.target = pitch;
++        v.pitch = s.glide > 0.0 && lastPitch > 0.0 ? from : pitch;
++        v.glideCoeff = s.glide > 0.0 ? std::exp (-1.0 / (s.glide * 0.33 * rate)) : 0.0;
++        lastPitch = pitch;
++        start (v, velocity);
++    }
++
++    void noteOff (int key) noexcept
++    {
++        if (settings.mono)
++        {
++            removeHeld (key);
++            auto& v = voices[0];
++            if (! v.active)
++                return;
++            if (held > 0) // (back to the newest key still held)
++            {
++                const auto back = stack[(std::size_t) held - 1];
++                if (back != v.key)
++                {
++                    v.key = back;
++                    v.target = (double) back;
++                    const auto t = settings.slide > 0.0 ? settings.slide : settings.glide;
++                    v.glideCoeff = t > 0.0 ? std::exp (-1.0 / (t * 0.33 * rate)) : 0.0;
++                    if (t <= 0.0)
++                        v.pitch = v.target;
++                }
++                return;
++            }
++            v.aenv.stop();
++            v.fenv.stop();
++            return;
++        }
++        for (auto& v : voices)
++            if (v.active && v.key == key && ! v.releasing())
++            {
++                v.aenv.stop();
++                v.fenv.stop();
++            }
++    }
++
++    void allNotesOff() noexcept
++    {
++        held = 0;
++        for (auto& v : voices)
++        {
++            v.aenv.stop();
++            v.fenv.stop();
++        }
++    }
++
++    bool idle() const noexcept
++    {
++        for (const auto& v : voices)
++            if (v.active)
++                return false;
++        return true;
++    }
++
++    void render (float* left, float* right, int n) noexcept
++    {
++        const auto& s = settings;
++        const auto k = s.resonance * 4.0;
++        const auto drive = std::pow (10.0, s.drive / 20.0);
++        const auto driveNorm = 1.0 / std::sqrt (drive);
++        const auto voicesToRun = s.mono ? 1 : maxVoices;
++        const auto unison = std::clamp (s.unison, 1, maxOscs);
++        const auto chordNotes = std::clamp (s.chordNotes, 1, 4);
++        const auto oscNorm = 1.0 / std::sqrt ((double) unison);
++        for (int i = 0; i < n; ++i)
++        {
++            lfoPhase += 5.5 / rate;
++            if (lfoPhase >= 1.0)
++                lfoPhase -= 1.0;
++            pwmPhase += 0.8 / rate;
++            if (pwmPhase >= 1.0)
++                pwmPhase -= 1.0;
++            const auto vib = s.vibrato * 0.01 * std::sin (twoPi * lfoPhase);
++            const auto pw = std::clamp (s.pulseWidth + 0.4 * s.pwm * std::sin (twoPi * pwmPhase), 0.05, 0.95);
++            double outL = 0.0, outR = 0.0;
++            for (int vi = 0; vi < voicesToRun; ++vi)
++            {
++                auto& v = voices[(std::size_t) vi];
++                if (! v.active)
++                    continue;
++                ++v.age;
++                v.pitch = v.target + v.glideCoeff * (v.pitch - v.target);
++                const auto a = v.aenv.next (s.aa, s.ad, s.as, s.ar, rate);
++                const auto f = v.fenv.next (s.fa, s.fd, s.fs, s.fr, rate);
++                if (v.aenv.stage == Envelope::off)
++                {
++                    v.active = false;
++                    continue;
++                }
++                v.dropEnv *= dropCoeff;
++                const auto basePitch = v.pitch + s.tuning + s.octave * 12.0 + pitchOffset + bend + vib + s.pitchDrop * v.dropEnv;
++                const auto baseHz = 440.0 * std::exp2 ((basePitch - 69.0) / 12.0);
++                double sumL = 0.0, sumR = 0.0;
++                for (int c = 0; c < chordNotes; ++c)
++                {
++                    const auto noteHz = baseHz * std::exp2 (s.chord[(std::size_t) c] / 12.0);
++                    for (int u = 0; u < unison; ++u)
++                    {
++                        // spread the unison voices evenly over ±detune, each drifting slowly on its own
++                        const auto spread = unison > 1 ? ((double) u / (unison - 1) - 0.5) * 2.0 : 0.0;
++                        auto cents = spread * s.unisonCents;
++                        if (s.drift > 0.0)
++                        {
++                            auto& dp = v.driftPhase[(std::size_t) u];
++                            dp += (0.07 + 0.05 * u) / rate;
++                            if (dp >= 1.0)
++                                dp -= 1.0;
++                            cents += s.drift * 9.0 * std::sin (twoPi * dp + u);
++                        }
++                        const auto hz = noteHz * std::exp2 (cents / 1200.0);
++                        const auto dt = std::min (0.45, hz / rate);
++                        auto& ph = v.phases[(std::size_t) (c * maxOscs + u)];
++                        const auto x = oscillator (s.wave1, ph, dt, pw) * oscNorm;
++                        ph += dt;
++                        if (ph >= 1.0)
++                            ph -= 1.0;
++                        const auto pan = unison > 1 || chordNotes > 1 ? s.width * (unison > 1 ? spread : (c % 2 == 0 ? -0.5 : 0.5)) : 0.0;
++                        sumL += x * (1.0 - pan);
++                        sumR += x * (1.0 + pan);
++                    }
++                    if (s.mix2 > 0.0)
++                    {
++                        const auto hz2 = noteHz * std::exp2 ((s.semi2 + s.cents2 * 0.01) / 12.0);
++                        const auto dt2 = std::min (0.45, hz2 / rate);
++                        auto& ph2 = v.phases2[(std::size_t) c];
++                        const auto y = oscillator (s.wave2, ph2, dt2, pw);
++                        ph2 += dt2;
++                        if (ph2 >= 1.0)
++                            ph2 -= 1.0;
++                        sumL = sumL * (1.0 - s.mix2) + y * s.mix2;
++                        sumR = sumR * (1.0 - s.mix2) + y * s.mix2;
++                    }
++                }
++                if (s.subLevel > 0.0)
++                {
++                    const auto dts = std::min (0.45, baseHz * 0.5 / rate);
++                    const auto sq = oscillator (square, v.subPhase, dts, 0.5) * s.subLevel * 0.7;
++                    v.subPhase += dts;
++                    if (v.subPhase >= 1.0)
++                        v.subPhase -= 1.0;
++                    sumL += sq;
++                    sumR += sq;
++                }
++                if (s.click > 0.0 && v.clickEnv > 1.0e-4)
++                {
++                    noise = noise * 1664525u + 1013904223u;
++                    const auto white = (double) (noise >> 8) / 8388608.0 - 1.0;
++                    const auto c = s.click * v.clickEnv * (white * 0.5 + std::sin (twoPi * v.clickEnv * 4.0));
++                    sumL += c;
++                    sumR += c;
++                    v.clickEnv *= clickCoeff;
++                }
++                // the filter: its envelope, key tracking and the accent open it
++                const auto octaves = s.envOctaves * f * (1.0 + 0.6 * v.accent) + s.keyTrack * (v.pitch - 60.0) / 12.0;
++                const auto fc = std::min (rate * 0.42, s.cutoff * std::exp2 (octaves));
++                const auto g = 1.0 - std::exp (-twoPi * fc / rate);
++                const auto kv = std::min (3.98, k * (1.0 + 0.25 * v.accent));
++                const auto yl = v.filters[0].run (sumL * drive, g, kv) * driveNorm;
++                const auto yr = v.filters[1].run (sumR * drive, g, kv) * driveNorm;
++                const auto amp = a * (0.35 + 0.65 * v.velocity) * (1.0 + 0.6 * v.accent) * s.level;
++                outL += yl * amp;
++                outR += yr * amp;
++            }
++            left[i] += (float) outL;
++            right[i] += (float) outR;
++        }
++    }
++
++private:
++    void start (Voice& v, float velocity) noexcept
++    {
++        const auto& s = settings;
++        const bool wasActive = v.active;
++        v.active = true;
++        v.velocity = std::clamp ((double) velocity, 0.0, 1.0);
++        v.accent = s.accent > 0.0 && velocity >= 0.8f ? s.accent : 0.0;
++        v.age = 0;
++        v.dropEnv = 1.0;
++        v.clickEnv = 1.0;
++        dropCoeff = std::exp (-6.9 / (std::max (0.001, s.dropTime) * rate));
++        clickCoeff = std::exp (-6.9 / (0.004 * rate));
++        if (! wasActive)
++            for (auto& f : v.filters)
++                f.reset();
++        v.aenv.start();
++        v.fenv.start();
++        if (! wasActive)
++        {
++            v.aenv.value = 0.0;
++            v.fenv.value = 0.0;
++        }
++    }
++    void pushHeld (int key) noexcept
++    {
++        removeHeld (key);
++        if (held < (int) stack.size())
++            stack[(std::size_t) held++] = key;
++        else
++        {
++            std::rotate (stack.begin(), stack.begin() + 1, stack.end());
++            stack.back() = key;
++        }
++    }
++    void removeHeld (int key) noexcept
++    {
++        int w = 0;
++        for (int r = 0; r < held; ++r)
++            if (stack[(std::size_t) r] != key)
++                stack[(std::size_t) w++] = stack[(std::size_t) r];
++        held = w;
++    }
++
++    InstrumentKind kind;
++    double rate = 48000.0, pitchOffset = 0.0, bend = 0.0, lfoPhase = 0.0, pwmPhase = 0.0, lastPitch = -1.0;
++    double dropCoeff = 0.99, clickCoeff = 0.9;
++    std::uint32_t noise = 0x9e3779b9u;
++    Settings settings;
++    std::array<Voice, maxVoices> voices;
++    std::array<int, 16> stack {};
++    int held = 0;
++};
++
++class TechnoSynthInstrument final : public Instrument
++{
++public:
++    explicit TechnoSynthInstrument (InstrumentKind k) : kind (k), engine (k)
++    {
++        const auto* info = kindOf (kind);
++        count = info != nullptr ? (int) info->params.size() : 0;
++        for (int i = 0; i < count; ++i)
++            values[(std::size_t) i].store (info->defaults[(std::size_t) i]);
++    }
++    void prepare (double sampleRate) noexcept override
++    {
++        rate = sampleRate;
++        engine.prepare (sampleRate);
++        taken = 0;
++    }
++    void configure (const ChannelDef& channel, double) noexcept override
++    {
++        const auto* info = kindOf (kind);
++        if (info == nullptr)
++            return;
++        bool changed = false;
++        for (int i = 0; i < count; ++i)
++        {
++            auto v = i < (int) channel.modelParams.size() ? channel.modelParams[(std::size_t) i] : info->defaults[(std::size_t) i];
++            if (! std::isfinite (v))
++                v = info->defaults[(std::size_t) i];
++            if (values[(std::size_t) i].exchange (v) != v)
++                changed = true;
++        }
++        if (changed)
++            version.fetch_add (1);
++    }
++    void setParameter (int index, float value) noexcept override
++    {
++        const auto* info = kindOf (kind);
++        if (info == nullptr || index < 0 || index >= count || ! std::isfinite (value))
++            return;
++        values[(std::size_t) index].store (info->params[(std::size_t) index].raw (value));
++        version.fetch_add (1);
++    }
++    void setLivePitch (float cents) noexcept override { livePitch.store (std::isfinite (cents) ? cents : 0.0f); }
++    void setNextNoteExpression (float, float cents, bool) noexcept override { nextCents = std::isfinite (cents) ? cents : 0.0f; }
++    void pitchBend (float semitones) noexcept override { engine.setBend (std::isfinite (semitones) ? semitones : 0.0f); }
++    void noteOn (int key, float velocity) noexcept override
++    {
++        take();
++        engine.noteOn (std::clamp (key, 0, 127), velocity, nextCents);
++        nextCents = 0.0f;
++    }
++    void noteOff (int key) noexcept override { engine.noteOff (std::clamp (key, 0, 127)); }
++    void allNotesOff() noexcept override { engine.allNotesOff(); }
++    void panic() noexcept override { engine.reset(); }
++    bool idle() const noexcept override { return engine.idle(); }
++    void render (float* left, float* right, int n, float gainLeft, float gainRight) noexcept override
++    {
++        take();
++        engine.setPitchOffset ((double) livePitch.load() * 0.01);
++        for (int pos = 0; pos < n; pos += chunk)
++        {
++            const auto c = std::min (chunk, n - pos);
++            std::fill (bufL, bufL + c, 0.0f);
++            std::fill (bufR, bufR + c, 0.0f);
++            engine.render (bufL, bufR, c);
++            for (int i = 0; i < c; ++i)
++            {
++                left[pos + i] += bufL[i] * gainLeft;
++                right[pos + i] += bufR[i] * gainRight;
++            }
++        }
++    }
++
++private:
++    void take() noexcept
++    {
++        const auto v = version.load();
++        if (v == taken)
++            return;
++        taken = v;
++        std::array<float, maxParams> raw {};
++        for (int i = 0; i < count; ++i)
++            raw[(std::size_t) i] = values[(std::size_t) i].load (std::memory_order_relaxed);
++        engine.setSettings (settingsOf (kind, raw.data()));
++    }
++
++    static constexpr int chunk = 256;
++    InstrumentKind kind;
++    Engine engine;
++    int count = 0;
++    std::array<std::atomic<float>, maxParams> values {};
++    std::atomic<std::uint32_t> version { 1 };
++    std::uint32_t taken = 0;
++    std::atomic<float> livePitch { 0.0f };
++    float nextCents = 0.0f;
++    double rate = 48000.0;
++    float bufL[chunk] {}, bufR[chunk] {};
++};
++} // namespace
++
++bool isTechnoSynth (InstrumentKind kind) noexcept { return kindOf (kind) != nullptr; }
++
++const char* name (InstrumentKind kind) noexcept
++{
++    switch (kind)
++    {
++        case InstrumentKind::acidLine: return "Acid Line";
++        case InstrumentKind::raveStab: return "Rave Stab";
++        case InstrumentKind::subPulse: return "Sub Pulse";
++        case InstrumentKind::reeseBass: return "Reese Bass";
++        case InstrumentKind::velvetPoly: return "Velvet Poly";
++        default: return "";
++    }
++}
++
++const std::vector<EngineParam>& params (InstrumentKind kind)
++{
++    static const std::vector<EngineParam> none;
++    const auto* k = kindOf (kind);
++    return k != nullptr ? k->params : none;
++}
++
++float defaultValue (InstrumentKind kind, int index) noexcept
++{
++    const auto* k = kindOf (kind);
++    return k != nullptr && index >= 0 && index < (int) k->defaults.size() ? k->defaults[(std::size_t) index] : 0.0f;
++}
++
++std::unique_ptr<Instrument> makeInstrument (InstrumentKind kind)
++{
++    if (! isTechnoSynth (kind))
++        return nullptr;
++    return std::make_unique<TechnoSynthInstrument> (kind);
++}
++} // namespace technosynth
++
++namespace modelparams
++{
++namespace
++{
++std::optional<float> getTechno (const ChannelDef& c, const EngineParam& p)
++{
++    const auto& list = technosynth::params (c.instrument);
++    if (list.empty() || p.index < 0 || p.index >= (int) list.size())
++        return std::nullopt;
++    if (p.index < (int) c.modelParams.size() && std::isfinite (c.modelParams[(std::size_t) p.index]))
++        return std::clamp (c.modelParams[(std::size_t) p.index], p.low, p.high);
++    return technosynth::defaultValue (c.instrument, p.index);
++}
++
++bool setTechno (ChannelDef& c, const EngineParam& p, float raw)
++{
++    const auto& list = technosynth::params (c.instrument);
++    if (list.empty() || p.index < 0 || p.index >= (int) list.size() || ! std::isfinite (raw))
++        return false;
++    if (c.modelParams.size() < list.size())
++    {
++        const auto had = c.modelParams.size();
++        c.modelParams.resize (list.size());
++        for (auto i = had; i < list.size(); ++i)
++            c.modelParams[i] = technosynth::defaultValue (c.instrument, (int) i);
++    }
++    auto v = std::clamp (raw, p.low, p.high);
++    if (p.stepped)
++        v = std::round (v);
++    c.modelParams[(std::size_t) p.index] = v;
++    return true;
++}
++} // namespace
++
++Table acidLineModelTable() { return { &technosynth::params (InstrumentKind::acidLine), &getTechno, &setTechno }; }
++Table raveStabModelTable() { return { &technosynth::params (InstrumentKind::raveStab), &getTechno, &setTechno }; }
++Table subPulseModelTable() { return { &technosynth::params (InstrumentKind::subPulse), &getTechno, &setTechno }; }
++Table reeseBassModelTable() { return { &technosynth::params (InstrumentKind::reeseBass), &getTechno, &setTechno }; }
++Table velvetPolyModelTable() { return { &technosynth::params (InstrumentKind::velvetPoly), &getTechno, &setTechno }; }
++} // namespace modelparams
++} // namespace lynx
+diff --git a/src/core/TechnoSynths.h b/src/core/TechnoSynths.h
+new file mode 100644
+index 0000000..0cbbcb2
+--- /dev/null
++++ b/src/core/TechnoSynths.h
+@@ -0,0 +1,45 @@
++#pragma once
++
++// LYNX Techno synths (LYNX for iOS, 2026-12): five instruments for basslines and melodies, LYNX's own designs in the
++// spirit of the classic machines of the genre (no model of any one product):
++//
++//   Acid Line    monophonic bass: saw / square into a resonant ladder filter, accent (velocity >= 80 %) and slide
++//                (an overlapping note glides without a new attack), as on the classic acid basslines
++//   Rave Stab    polyphonic stab: a chord per key (minor, major, minor 7, fifth, octaves) of detuned saws
++//   Sub Pulse    monophonic sub / techno bass: sine, triangle or square with a pitch drop and a click
++//   Reese Bass   monophonic bass: a stack of drifting detuned saws with a sub, filtered and driven
++//   Velvet Poly  polyphonic analog-style synth: two oscillators, PWM, filter and amp envelopes, vibrato (melodies,
++//                pads, plucks, leads)
++//
++// The values live in ChannelDef::modelParams (raw units, by index; a missing value is the default), so every knob is
++// automatable (core/ModelParams.h) and the channel window lists them as knobs.
++
++#include <memory>
++#include <vector>
++
++#include "core/EngineParams.h"
++#include "core/Song.h"
++
++namespace lynx
++{
++class Instrument;
++
++namespace technosynth
++{
++bool isTechnoSynth (InstrumentKind kind) noexcept;
++const char* name (InstrumentKind kind) noexcept;
++const std::vector<EngineParam>& params (InstrumentKind kind);
++float defaultValue (InstrumentKind kind, int index) noexcept;
++std::unique_ptr<Instrument> makeInstrument (InstrumentKind kind);
++} // namespace technosynth
++
++namespace modelparams
++{
++struct Table;
++Table acidLineModelTable();
++Table raveStabModelTable();
++Table subPulseModelTable();
++Table reeseBassModelTable();
++Table velvetPolyModelTable();
++} // namespace modelparams
++} // namespace lynx
 diff --git a/src/engine/JsfxFormat.cpp b/src/engine/JsfxFormat.cpp
 index c98a613..7638434 100644
 --- a/src/engine/JsfxFormat.cpp
@@ -1480,10 +2582,31 @@ index c98a613..7638434 100644
      if (! ysfx_load_file (fx.get(), file.getFullPathName().toRawUTF8(), 0) || ! ysfx_compile (fx.get(), ysfx_compile_no_gfx))
      {
 diff --git a/src/engine/ProjectFile.cpp b/src/engine/ProjectFile.cpp
-index 1c4ad19..0438290 100644
+index 1c4ad19..6ae0241 100644
 --- a/src/engine/ProjectFile.cpp
 +++ b/src/engine/ProjectFile.cpp
-@@ -321,6 +321,16 @@ const char* effectId (EffectKind k)
+@@ -180,6 +180,11 @@ const char* instrumentId (InstrumentKind k)
+         case InstrumentKind::helix: return "helix";
+         case InstrumentKind::braid: return "braid"; // round 190ko
+         case InstrumentKind::lynxModel: return "lynxmodel"; // round 190ni
++        case InstrumentKind::acidLine: return "acidline"; // LYNX Techno
++        case InstrumentKind::raveStab: return "ravestab"; // LYNX Techno
++        case InstrumentKind::subPulse: return "subpulse"; // LYNX Techno
++        case InstrumentKind::reeseBass: return "reesebass"; // LYNX Techno
++        case InstrumentKind::velvetPoly: return "velvetpoly"; // LYNX Techno
+     }
+     return "synth";
+ }
+@@ -194,7 +199,7 @@ InstrumentKind instrumentFromId (const juce::String& id)
+                     InstrumentKind::fruitkick, InstrumentKind::bassdrum, InstrumentKind::toxic,
+                     InstrumentKind::threeosc, InstrumentKind::autogun, InstrumentKind::transistorbass,
+                     InstrumentKind::simsynth, InstrumentKind::wasp, InstrumentKind::plucked, InstrumentKind::beepmap, InstrumentKind::sawer, InstrumentKind::flkeys,
+-                    InstrumentKind::granulizer, InstrumentKind::drumaxx, InstrumentKind::slayer, InstrumentKind::fruitydance, InstrumentKind::directwave, InstrumentKind::midiOut, InstrumentKind::patcher, InstrumentKind::soundfont, InstrumentKind::layer, InstrumentKind::dashboard, InstrumentKind::voltage, InstrumentKind::vfx, InstrumentKind::videoplayer, InstrumentKind::keplerExo, InstrumentKind::wavetraveller, InstrumentKind::fruityslicer, InstrumentKind::slicex, InstrumentKind::fpc, InstrumentKind::pocketSuperSaw, InstrumentKind::tetra, InstrumentKind::helix, InstrumentKind::braid, InstrumentKind::lynxModel })
++                    InstrumentKind::granulizer, InstrumentKind::drumaxx, InstrumentKind::slayer, InstrumentKind::fruitydance, InstrumentKind::directwave, InstrumentKind::midiOut, InstrumentKind::patcher, InstrumentKind::soundfont, InstrumentKind::layer, InstrumentKind::dashboard, InstrumentKind::voltage, InstrumentKind::vfx, InstrumentKind::videoplayer, InstrumentKind::keplerExo, InstrumentKind::wavetraveller, InstrumentKind::fruityslicer, InstrumentKind::slicex, InstrumentKind::fpc, InstrumentKind::pocketSuperSaw, InstrumentKind::tetra, InstrumentKind::helix, InstrumentKind::braid, InstrumentKind::lynxModel, InstrumentKind::acidLine, InstrumentKind::raveStab, InstrumentKind::subPulse, InstrumentKind::reeseBass, InstrumentKind::velvetPoly })
+         if (id == instrumentId (k))
+             return k;
+ 
+@@ -321,6 +326,16 @@ const char* effectId (EffectKind k)
          case EffectKind::timeprism: return "timeprism"; // round 190ko
          case EffectKind::harmonia: return "harmonia"; // round 190ko
          case EffectKind::diptych: return "diptych"; // round 190vk
@@ -1500,7 +2623,7 @@ index 1c4ad19..0438290 100644
          case EffectKind::lynxTune: return "lynxTune";
          case EffectKind::fruityPhaser: return "fruityPhaser";
          case EffectKind::epochVerb: return "epochVerb";
-@@ -1431,7 +1441,7 @@ std::optional<EffectKind> effectFromId (const juce::String& id)
+@@ -1431,7 +1446,7 @@ std::optional<EffectKind> effectFromId (const juce::String& id)
                      EffectKind::scratcher, EffectKind::transmitter, EffectKind::flEmphasis, EffectKind::flTransporter,
                      EffectKind::kilnChannel, EffectKind::fretChannel, EffectKind::shellChannel, EffectKind::strikeShaper, EffectKind::rackMixer,
                      EffectKind::edison, EffectKind::anvilBus, EffectKind::corrode, EffectKind::soundboard, EffectKind::platter, EffectKind::timeprism, EffectKind::harmonia,
@@ -3338,6 +4461,54 @@ index 0c940e2..b619e87 100644
     #else
      return xdgFolder ("XDG_CACHE_HOME", ".cache").getChildFile ("LYNX").getChildFile (name);
     #endif
+diff --git a/src/ui/ChannelRackComponent.cpp b/src/ui/ChannelRackComponent.cpp
+index 2a4d3a7..3e3389b 100644
+--- a/src/ui/ChannelRackComponent.cpp
++++ b/src/ui/ChannelRackComponent.cpp
+@@ -149,6 +149,11 @@ juce::String instrumentName (InstrumentKind k)
+         case InstrumentKind::helix: return "Helix";
+         case InstrumentKind::braid: return "Braid";
+         case InstrumentKind::lynxModel: return "LYNX Model";
++        case InstrumentKind::acidLine: return "Acid Line";
++        case InstrumentKind::raveStab: return "Rave Stab";
++        case InstrumentKind::subPulse: return "Sub Pulse";
++        case InstrumentKind::reeseBass: return "Reese Bass";
++        case InstrumentKind::velvetPoly: return "Velvet Poly";
+     }
+     return "?";
+ }
+diff --git a/src/ui/ChannelSettings.cpp b/src/ui/ChannelSettings.cpp
+index 4754f92..64e722d 100644
+--- a/src/ui/ChannelSettings.cpp
++++ b/src/ui/ChannelSettings.cpp
+@@ -4,6 +4,7 @@
+ #include "ui/ModRing.h"
+ #include "ui/DemoMode.h" // round 190pl
+ #include "ui/WindowOwner.h"
++#include "core/TechnoSynths.h"
+ #include "core/NoteNames.h"
+ #include "ui/ChannelSettings.h"
+ #include "core/EditorScale.h"
+@@ -7573,6 +7574,7 @@ bool isModelKind (InstrumentKind kind) noexcept
+            || kind == InstrumentKind::granulizer || kind == InstrumentKind::drumaxx
+            || kind == InstrumentKind::slayer || kind == InstrumentKind::fruitydance || kind == InstrumentKind::sytrus || kind == InstrumentKind::pocketSuperSaw
+            || kind == InstrumentKind::braid // (round 190ko: Braid's parameters as a knob list, Meld's units)
++           || technosynth::isTechnoSynth (kind) // (LYNX Techno synths, LYNX for iOS)
+            || lynxdrums::isDrum (kind); // (round 190sy: LYNX's Kick, Snare, Clap and Hat)
+ }
+ 
+@@ -8233,6 +8235,11 @@ bool hasChannelSettings (InstrumentKind kind) noexcept
+         case InstrumentKind::helix:
+         case InstrumentKind::braid:
+         case InstrumentKind::lynxModel:
++        case InstrumentKind::acidLine:
++        case InstrumentKind::raveStab:
++        case InstrumentKind::subPulse:
++        case InstrumentKind::reeseBass:
++        case InstrumentKind::velvetPoly:
+         case InstrumentKind::kick: // (round 190sy: their editor)
+         case InstrumentKind::snare:
+         case InstrumentKind::clap:
 diff --git a/src/ui/MainComponent.cpp b/src/ui/MainComponent.cpp
 index 3d9fe94..2731e3d 100644
 --- a/src/ui/MainComponent.cpp

@@ -20,6 +20,14 @@ deren Name ein Wort enthält, das mit dem Dateinamen beginnt (die Endung zählt 
 Standardmäßig liegt dort `Alle.txt`: damit sind **alle** eingebauten Plugins sichtbar. Wer nur eine Auswahl will,
 löscht `Alle.txt` und legt Dateien wie oben an. Änderungen gelten beim nächsten Öffnen eines Plugin-Menüs.
 
+## LYNX Techno Synths (5 eigene Instrumente)
+
+Im Kanal-Rack unter Hinzufügen (LYNX): *Acid Line* (Acid-Bass: Saw/Square, resonanter Filter, Env Mod, Accent bei
+lauten Noten, Slide bei überlappenden Noten), *Rave Stab* (Akkord-Stabs pro Taste: Moll, Dur, Moll 7, Quinte,
+Oktaven), *Sub Pulse* (Sub-/Techno-Bass mit Pitch-Drop und Klick), *Reese Bass* (schwebende verstimmte Saws mit Sub)
+und *Velvet Poly* (polyfoner Analog-Synth mit zwei Oszillatoren, PWM, Filter- und Lautstärke-Hüllkurve, Vibrato,
+für Melodien, Pads und Leads). Alle Knöpfe sind automatisierbar und werden im Projekt gespeichert.
+
 ## LYNX Techno (10 eigene Effekte)
 
 Im Effekt-Menü unter LYNX: *Acid Squelch* (Acid-Filter, das sich vom Signal selbst öffnet), *Spool Echo*
