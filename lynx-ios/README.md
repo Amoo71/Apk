@@ -20,6 +20,14 @@ deren Name ein Wort enthält, das mit dem Dateinamen beginnt (die Endung zählt 
 Standardmäßig liegt dort `Alle.txt`: damit sind **alle** eingebauten Plugins sichtbar. Wer nur eine Auswahl will,
 löscht `Alle.txt` und legt Dateien wie oben an. Änderungen gelten beim nächsten Öffnen eines Plugin-Menüs.
 
+## LYNX Techno (10 eigene Effekte)
+
+Im Effekt-Menü unter LYNX: *Acid Squelch* (Acid-Filter, das sich vom Signal selbst öffnet), *Spool Echo*
+(Bandecho, tempo-synchron), *Spring Tank* (Federhall), *Rumble Forge* (Techno-Rumble unter der Kick, im Takt
+geduckt), *Grit Sampler* (12-Bit-Sampler-Körnung), *Valve Heat* (Röhrensättigung), *Phase Four* (Analog-Phaser),
+*Club Clip* (Clipper für Lautheit), *Step Gate* (16-Step-Gate mit Mustern) und *Kick Pump* (Sidechain-Pumpen im
+Takt, ohne Sidechain).
+
 ## Touch-Steuerung (Touch-Maus)
 
 Der Bildschirm ist ein Trackpad: Der Finger bewegt einen Mauszeiger, statt dort zu klicken, wo man tippt.
@@ -31,6 +39,12 @@ Der Bildschirm ist ein Trackpad: Der Finger bewegt einen Mauszeiger, statt dort 
   verschieben, Regler drehen)
 - Zwei Finger bewegen → scrollen, zwei Finger auseinander/zusammen → zoomen
 - Mit zwei Fingern tippen → Rechtsklick
+- Mit drei Fingern tippen → vorderstes Fenster schließen (Plugin, Dialog, Menü, Panel)
+- Drei Finger nach links/rechts wischen → zum nächsten Fenster wechseln (ohne Zusatzfenster: Playlist, Rack,
+  Piano Roll, Mixer)
+
+Alle Fenster und Panels werden automatisch ganz im Bildschirm gehalten, damit Titelleiste und Schließen-Knopf
+immer erreichbar sind.
 
 Systemfenster (Datei-Auswahl, Teilen) bedient man direkt mit dem Finger, solange sie offen sind.
 

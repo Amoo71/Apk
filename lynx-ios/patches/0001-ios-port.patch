@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 2a67883..9977f61 100644
+index 2a67883..326a53d 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -5,6 +5,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
@@ -16,7 +16,15 @@ index 2a67883..9977f61 100644
  # The release stage (round 190vr): 0.1.34 is the first beta ("LYNX SHARE 0.1.34 beta", tag v0.1.34-beta). The app's
  # own version stays the bare number above (savedBy stamps, crash reports, the update check, live sessions); the stage
  # names the release tag, the package files (LYNX-<version>-<stage>-...) and the site's Updates anchor (#v<version>-<stage>).
-@@ -613,6 +620,21 @@ if(LYNX_BUILD_APP)
+@@ -284,6 +291,7 @@ add_library(lynx_core STATIC
+     src/core/NewtoneFx.cpp
+     src/core/EdisonFx.cpp
+     src/core/MixSuite.cpp
++    src/core/TechnoSuite.cpp # LYNX Techno (LYNX for iOS)
+     src/core/EmberClassic.cpp
+     src/core/VoxStrip.cpp
+     src/core/RhythmPan.cpp
+@@ -613,6 +621,21 @@ if(LYNX_BUILD_APP)
          lynx_patch_juce("${juce_SOURCE_DIR}")
      endif()
  
@@ -38,7 +46,7 @@ index 2a67883..9977f61 100644
      juce_add_gui_app(LYNX
          PRODUCT_NAME "LYNX"
          COMPANY_NAME "Ka1-S"
-@@ -627,10 +649,12 @@ if(LYNX_BUILD_APP)
+@@ -627,10 +650,12 @@ if(LYNX_BUILD_APP)
          MICROPHONE_PERMISSION_TEXT "LYNX SHARE records audio from your microphone or audio interface when you arm a track and press Record."
          DOCUMENT_EXTENSIONS lynx flp mid
          HARDENED_RUNTIME_ENABLED FALSE
@@ -52,7 +60,7 @@ index 2a67883..9977f61 100644
          src/platform/FileTypes.cpp
          src/platform/CrashGuard.cpp
          src/platform/Paths.cpp
-@@ -926,9 +950,9 @@ if(LYNX_BUILD_APP)
+@@ -926,9 +951,9 @@ if(LYNX_BUILD_APP)
      target_compile_definitions(LYNX PRIVATE
          JUCE_WEB_BROWSER=0
          JUCE_USE_CURL=0
@@ -64,7 +72,7 @@ index 2a67883..9977f61 100644
          # MP3 is read by LYNX (src/engine/Mp3Format, minimp3; round 157b), not by JUCE's MP3AudioFormat
          JUCE_USE_MP3AUDIOFORMAT=0
          JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LYNX,JUCE_PRODUCT_NAME>"
-@@ -943,6 +967,30 @@ if(LYNX_BUILD_APP)
+@@ -943,6 +968,28 @@ if(LYNX_BUILD_APP)
          target_link_libraries(LYNX PRIVATE ws2_32 iphlpapi) # Ableton Link's sockets and network interfaces (round 190gl)
          # the system's video decoder (round 174d) and AAC encoder (M4A export, engine/AacEncoderWindows.cpp)
          target_link_libraries(LYNX PRIVATE mfplat mfreadwrite mfuuid propsys)
@@ -84,8 +92,6 @@ index 2a67883..9977f61 100644
 +        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/mcpdoc/lynx_mcp_doc.h"
 +             "#pragma once\nstatic const char* const lynxMcpRemoteControlDoc = R\"lynxdoc(${LYNX_MCP_DOC})lynxdoc\";\n")
 +        target_include_directories(LYNX PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mcpdoc")
-+        # the UI glue (one 45k-line unit) at -O1: hours less on CI, the audio code keeps -O2
-+        set_source_files_properties(src/Main.cpp PROPERTIES COMPILE_OPTIONS "-O1")
 +        # the Simulator test runs with the 1 MB main-thread stack of a device (a Simulator app is a Mac process: 8 MB)
 +        if(CMAKE_OSX_SYSROOT MATCHES "simulator")
 +            target_link_options(LYNX PRIVATE "LINKER:-stack_size,0x100000")
@@ -95,7 +101,7 @@ index 2a67883..9977f61 100644
      elseif(APPLE)
          target_compile_definitions(LYNX PRIVATE JUCE_PLUGINHOST_AU=1)
          # the system's video decoder (round 174d, ui/VideoMediaMac.mm; manual retain / release)
-@@ -1005,7 +1053,7 @@ if(LYNX_BUILD_APP)
+@@ -1005,7 +1052,7 @@ if(LYNX_BUILD_APP)
      # LTO for the shipped app; the Tests workflow builds without it (round speed185a: the LTO link was 7 of the 8.5
      # minutes of a cached CI App build). -DLYNX_LTO=OFF
      option(LYNX_LTO "Link the app with link-time optimisation" ON)
@@ -118,7 +124,7 @@ index a19380e..7b963c6 100644
          // juce::detail::dispatchNextMessageOnSystemQueue exists only in JUCE's Linux and Windows message loops)
          log << "skipped on macOS (the selftest has no message pump there)\n";
 diff --git a/src/Main.cpp b/src/Main.cpp
-index f2f8c6d..5edd41a 100644
+index f2f8c6d..e263cce 100644
 --- a/src/Main.cpp
 +++ b/src/Main.cpp
 @@ -1,4 +1,5 @@
@@ -127,20 +133,7 @@ index f2f8c6d..5edd41a 100644
  #include <random> // round 190sp (src/Undo190spCheck.inc)
  #if defined(__linux__)
   #include <malloc.h> // round 190sp: mallinfo2 (src/Undo190spCheck.inc)
-@@ -572,7 +573,12 @@ struct StartupTrace
-     // (round 190go: always kept, as a field-readable start-up timeline; written to startup.log 5 s and 15 s after the
-     // window — with LYNX_TRACE_STARTUP set, at every step as before, so a start that hangs still leaves its last step)
-     const bool on = true;
-+    // (LYNX for iOS: always at every step, so a start that crashes leaves its last step in Documents/LYNX Settings)
-+   #if JUCE_IOS
-+    const bool eachStep = true;
-+   #else
-     const bool eachStep = std::getenv ("LYNX_TRACE_STARTUP") != nullptr;
-+   #endif
-     juce::String text;
-     clock::time_point last = t0;
-     std::int64_t lastPrivate = 0;
-@@ -44639,6 +44645,13 @@ private:
+@@ -44639,6 +44640,13 @@ private:
              maximiseOnReveal = (firstStart || saved.startsWithIgnoreCase ("fs")) && ! lynx::startupguard::active();
              if (saved.isNotEmpty())
                  restoreWindowStateFromString (saved.startsWithIgnoreCase ("fs") ? saved.substring (2).trim() : saved);
@@ -154,7 +147,7 @@ index f2f8c6d..5edd41a 100644
          }
  
          // Shows the window (built hidden while the splash screen is up).
-@@ -44656,10 +44669,17 @@ private:
+@@ -44656,10 +44664,17 @@ private:
                          return transport.playing.load() ? std::fmod (transport.positionTicks.load(), bar) / bar : -1.0;
                      });
                  });
@@ -172,7 +165,7 @@ index f2f8c6d..5edd41a 100644
              toFront (true);
              content->grabKeyboardFocus();
              // issue #62: the detached panels restored with the layout (built before this window was shown): their saved
-@@ -44803,4 +44823,16 @@ private:
+@@ -44803,4 +44818,16 @@ private:
      int openTimeIdleSeconds = 10;
  };
  
@@ -228,6 +221,1247 @@ index f26eda2..8994829 100644
          // (rollup 0.1.33 step 6: as 190sk's checks; the selftest has no message pump on macOS, and
          // juce::detail::dispatchNextMessageOnSystemQueue exists only in JUCE's Linux and Windows message loops)
          log << "skipped on macOS (the selftest has no message pump there)\n";
+diff --git a/src/core/Effects.cpp b/src/core/Effects.cpp
+index e141356..707ed74 100644
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -1,3 +1,4 @@
++#include "core/TechnoSuite.h"
+ #include "core/Patcher.h"
+ #include "core/Effects.h"
+ #include "core/Rack.h"
+@@ -3952,6 +3953,17 @@ const EffectInfo& effectInfoOf (EffectKind kind)
+         case EffectKind::timeprism: return mixsuite::timeprismInfo();
+         case EffectKind::harmonia: return mixsuite::harmoniaInfo();
+         case EffectKind::diptych: return mixsuite::diptychInfo(); // round 190vk
++        case EffectKind::acidSquelch:
++        case EffectKind::spoolEcho:
++        case EffectKind::springTank:
++        case EffectKind::rumbleForge:
++        case EffectKind::gritSampler:
++        case EffectKind::valveHeat:
++        case EffectKind::phaseFour:
++        case EffectKind::clubClip:
++        case EffectKind::stepGate:
++        case EffectKind::kickPump:
++            return techno::info (kind); // LYNX Techno (core/TechnoSuite.h)
+         case EffectKind::pocketAutoduck:
+         {
+             static const EffectInfo info { "Pocket Autoduck", { { "Ducking", 0.501f }, { "Attack", 0.1f }, { "Curve", 0.501f }, { "Time", 1.0f },
+@@ -4894,6 +4906,17 @@ std::string formatEffectParam (EffectKind kind, int param, float v, double bpm)
+         case EffectKind::harmonia:
+         case EffectKind::diptych:
+             return mixsuite::paramText (kind, param, v);
++        case EffectKind::acidSquelch:
++        case EffectKind::spoolEcho:
++        case EffectKind::springTank:
++        case EffectKind::rumbleForge:
++        case EffectKind::gritSampler:
++        case EffectKind::valveHeat:
++        case EffectKind::phaseFour:
++        case EffectKind::clubClip:
++        case EffectKind::stepGate:
++        case EffectKind::kickPump:
++            return techno::paramText (kind, param, v, bpm);
+         case EffectKind::lynxTune:
+             return lynxtune::paramText (param, v);
+         case EffectKind::fruityPhaser:
+@@ -5645,6 +5668,17 @@ std::unique_ptr<Effect> makeEffect (EffectKind kind)
+         case EffectKind::timeprism:
+         case EffectKind::harmonia:
+         case EffectKind::diptych: return mixsuite::make (kind); // LYNX's own mixing suite (REA_rodada96)
++        case EffectKind::acidSquelch:
++        case EffectKind::spoolEcho:
++        case EffectKind::springTank:
++        case EffectKind::rumbleForge:
++        case EffectKind::gritSampler:
++        case EffectKind::valveHeat:
++        case EffectKind::phaseFour:
++        case EffectKind::clubClip:
++        case EffectKind::stepGate:
++        case EffectKind::kickPump:
++            return techno::make (kind); // LYNX Techno (core/TechnoSuite.h)
+         case EffectKind::rackMixer: return rack::makeChainMixer(); // a rack chain's mixer (round 183c)
+         case EffectKind::edison: return std::make_unique<edisonfx::Processor>(); // without its slot: nothing to play (round 190cd)
+         case EffectKind::lynxTune: return lynxtune::make(); // LYNX's own pitch corrector (REA_rodada95)
+diff --git a/src/core/Song.h b/src/core/Song.h
+index f5791b3..5678ee1 100644
+--- a/src/core/Song.h
++++ b/src/core/Song.h
+@@ -1347,10 +1347,12 @@ enum class EffectKind : std::uint8_t
+     platter,         // LYNX's record-wear effect (round 190kk, core/Platter.h): tracing / pinch distortion on a band, crackle; Live's Vinyl Distortion imports onto it
+     timeprism,       // LYNX's spectral freezer and delay (round 190ko, core/Timeprism.h); Live's Spectral Time imports onto it
+     harmonia,        // LYNX's spectral resonator (round 190ko, core/Harmonia.h): a bank of partials the input's spectrum excites; Live's Spectral Resonator imports onto it
+-    diptych          // LYNX's stereo dimension chorus (round 190vk, issue #398, core/Diptych.h): two companded BBD lines swept in opposite phase, 7 controls
++    diptych,         // LYNX's stereo dimension chorus (round 190vk, issue #398, core/Diptych.h): two companded BBD lines swept in opposite phase, 7 controls
++    // LYNX Techno (LYNX for iOS, core/TechnoSuite.h): ten effects for techno production
++    acidSquelch, spoolEcho, springTank, rumbleForge, gritSampler, valveHeat, phaseFour, clubClip, stepGate, kickPump
+ };
+ // the last EffectKind (loops over every kind; update when one is appended)
+-constexpr EffectKind lastEffectKind = EffectKind::diptych;
++constexpr EffectKind lastEffectKind = EffectKind::kickPump;
+ 
+ // round 165x: 160 → 192 (Ember had reached 160; a slot's parameters are 768 bytes, project files store only an engine's
+ // own count, so older projects load unchanged). Round 150: 128 → 160 (Prism Multiband 155, Ember 133).
+diff --git a/src/core/TechnoSuite.cpp b/src/core/TechnoSuite.cpp
+new file mode 100644
+index 0000000..fdfa439
+--- /dev/null
++++ b/src/core/TechnoSuite.cpp
+@@ -0,0 +1,1117 @@
++#include "core/TechnoSuite.h"
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdio>
++#include <cstdint>
++#include <vector>
++
++namespace lynx::techno
++{
++namespace
++{
++constexpr double twoPi = 6.283185307179586476925286766559;
++constexpr double pi = 3.1415926535897932384626433832795;
++
++double logMap (float v, double lo, double hi) noexcept { return lo * std::pow (hi / lo, (double) std::clamp (v, 0.0f, 1.0f)); }
++double linMap (float v, double lo, double hi) noexcept { return lo + (hi - lo) * (double) std::clamp (v, 0.0f, 1.0f); }
++double dbGain (double db) noexcept { return std::pow (10.0, db / 20.0); }
++int choice (float v, int count) noexcept { return std::clamp ((int) std::lround ((double) v * (count - 1)), 0, count - 1); }
++float choiceValue (int index, int count) noexcept { return count > 1 ? (float) index / (float) (count - 1) : 0.0f; }
++
++std::string fmt (const char* f, double v)
++{
++    char t[48];
++    std::snprintf (t, sizeof t, f, v);
++    return t;
++}
++
++// a value that glides to its target (parameters, gains)
++struct Smooth
++{
++    double value = 0.0, coeff = 0.0;
++    void prepare (double rate, double ms) noexcept { coeff = std::exp (-1.0 / (rate * ms * 0.001)); }
++    double next (double target) noexcept { return value = target + coeff * (value - target); }
++};
++
++struct OnePole
++{
++    double z = 0.0, a = 0.0;
++    void setHz (double rate, double hz) noexcept { a = std::exp (-twoPi * std::min (hz, rate * 0.49) / rate); }
++    double lowpass (double x) noexcept { return z = x + a * (z - x); }
++    double highpass (double x) noexcept { return x - lowpass (x); }
++    void reset() noexcept { z = 0.0; }
++};
++
++struct DcBlock
++{
++    double x1 = 0.0, y1 = 0.0, r = 0.995;
++    void prepare (double rate) noexcept { r = std::exp (-twoPi * 12.0 / rate); }
++    double run (double x) noexcept
++    {
++        const auto y = x - x1 + r * y1;
++        x1 = x;
++        y1 = y;
++        return y;
++    }
++    void reset() noexcept { x1 = y1 = 0.0; }
++};
++
++// RBJ biquad (low-pass / high-pass), transposed direct form II
++struct Biquad
++{
++    double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
++    void lowpass (double rate, double hz, double q) noexcept
++    {
++        const auto w = twoPi * std::clamp (hz, 10.0, rate * 0.49) / rate, c = std::cos (w), alpha = std::sin (w) / (2.0 * q);
++        const auto a0 = 1.0 + alpha;
++        b0 = (1.0 - c) * 0.5 / a0;
++        b1 = (1.0 - c) / a0;
++        b2 = b0;
++        a1 = -2.0 * c / a0;
++        a2 = (1.0 - alpha) / a0;
++    }
++    void highpass (double rate, double hz, double q) noexcept
++    {
++        const auto w = twoPi * std::clamp (hz, 10.0, rate * 0.49) / rate, c = std::cos (w), alpha = std::sin (w) / (2.0 * q);
++        const auto a0 = 1.0 + alpha;
++        b0 = (1.0 + c) * 0.5 / a0;
++        b1 = -(1.0 + c) / a0;
++        b2 = b0;
++        a1 = -2.0 * c / a0;
++        a2 = (1.0 - alpha) / a0;
++    }
++    double run (double x) noexcept
++    {
++        const auto y = b0 * x + z1;
++        z1 = b1 * x - a1 * y + z2;
++        z2 = b2 * x - a2 * y;
++        return y;
++    }
++    void reset() noexcept { z1 = z2 = 0.0; }
++};
++
++struct AllpassDelay // Schroeder all-pass on a delay line (diffusion)
++{
++    std::vector<float> buf;
++    int pos = 0;
++    void prepare (int length) { buf.assign ((std::size_t) std::max (1, length), 0.0f); pos = 0; }
++    void reset() noexcept { std::fill (buf.begin(), buf.end(), 0.0f); }
++    double run (double x, double g) noexcept
++    {
++        const double d = buf[(std::size_t) pos];
++        const double v = x + g * d;
++        buf[(std::size_t) pos] = (float) v;
++        if (++pos >= (int) buf.size())
++            pos = 0;
++        return d - g * v;
++    }
++};
++
++struct FirstOrderAllpass
++{
++    double x1 = 0.0, y1 = 0.0;
++    double run (double x, double a) noexcept
++    {
++        const auto y = -a * x + x1 + a * y1;
++        x1 = x;
++        y1 = y;
++        return y;
++    }
++    void reset() noexcept { x1 = y1 = 0.0; }
++};
++
++// a delay line read anywhere behind its write head (4-point Hermite)
++struct DelayLine
++{
++    std::vector<float> buf;
++    int write = 0;
++    void prepare (int length) { buf.assign ((std::size_t) std::max (4, length), 0.0f); write = 0; }
++    void reset() noexcept { std::fill (buf.begin(), buf.end(), 0.0f); }
++    int size() const noexcept { return (int) buf.size(); }
++    void push (double x) noexcept
++    {
++        buf[(std::size_t) write] = (float) x;
++        if (++write >= size())
++            write = 0;
++    }
++    float at (int i) const noexcept
++    {
++        while (i < 0)
++            i += size();
++        return buf[(std::size_t) (i % size())];
++    }
++    double read (double delay) const noexcept // samples behind the last pushed one (>= 1)
++    {
++        delay = std::clamp (delay, 1.0, (double) size() - 3.0);
++        const auto p = (double) write - delay;
++        const auto i = (int) std::floor (p);
++        const auto f = p - (double) i;
++        const double xm1 = at (i - 1), x0 = at (i), x1 = at (i + 1), x2 = at (i + 2);
++        const auto c1 = 0.5 * (x1 - xm1), c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2, c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
++        return ((c3 * f + c2) * f + c1) * f + x0;
++    }
++};
++
++// note values for the tempo-synced controls
++struct Division
++{
++    const char* name;
++    double beats;
++};
++constexpr Division delayDivisions[] = { { "1/32", 0.125 }, { "1/16T", 1.0 / 6.0 }, { "1/16", 0.25 }, { "1/16D", 0.375 },
++                                        { "1/8T", 1.0 / 3.0 }, { "1/8", 0.5 },       { "1/8D", 0.75 }, { "1/4T", 2.0 / 3.0 },
++                                        { "1/4", 1.0 },        { "1/4D", 1.5 },       { "1/2", 2.0 },   { "1/1", 4.0 } };
++constexpr int delayDivisionCount = (int) std::size (delayDivisions);
++constexpr Division sweepDivisions[] = { { "1/4", 1.0 }, { "1/2", 2.0 }, { "1 bar", 4.0 }, { "2 bars", 8.0 }, { "4 bars", 16.0 }, { "8 bars", 32.0 } };
++constexpr int sweepDivisionCount = (int) std::size (sweepDivisions);
++constexpr Division pumpDivisions[] = { { "1/8", 0.5 }, { "1/4", 1.0 }, { "1/2", 2.0 }, { "1 bar", 4.0 } };
++constexpr int pumpDivisionCount = (int) std::size (pumpDivisions);
++constexpr Division gateRates[] = { { "1/8", 0.5 }, { "1/16", 0.25 }, { "1/32", 0.125 } };
++constexpr int gateRateCount = (int) std::size (gateRates);
++
++// the song's beat while it plays, LYNX's own count while it is stopped (the beat-locked effects keep moving)
++struct BeatClock
++{
++    double beats = 0.0, ownBeats = 0.0;
++    bool playing = false, positioned = false;
++    void setSongPosition (double ticks) noexcept
++    {
++        beats = ticks / (double) ppq;
++        positioned = true;
++    }
++    void setPlaying (bool on) noexcept { playing = on; }
++    // the beat at the block's start; `perSample` beats per sample after it
++    double start() const noexcept { return playing && positioned ? beats : ownBeats; }
++    void advance (int n, double perSample) noexcept
++    {
++        ownBeats += perSample * n;
++        if (ownBeats > 1.0e6)
++            ownBeats = std::fmod (ownBeats, 64.0);
++        if (playing)
++            beats += perSample * n;
++    }
++};
++
++double safeBpm (double bpm) noexcept { return bpm > 1.0 && bpm < 2000.0 ? bpm : 128.0; }
++double fastTanh (double x) noexcept
++{
++    x = std::clamp (x, -4.5, 4.5);
++    const auto x2 = x * x;
++    return x * (27.0 + x2) / (27.0 + 9.0 * x2);
++}
++
++// ---- Acid Squelch -----------------------------------------------------------------------------------------------
++namespace acid
++{
++enum { cutoff, resonance, envMod, decay, accent, drive, mix, output, count };
++}
++
++class AcidSquelch final : public Effect
++{
++public:
++    void prepare (double r) noexcept override
++    {
++        rate = r;
++        fast.prepare (rate, 0.5);
++        slow.prepare (rate, 40.0);
++        cutoffSmooth.prepare (rate, 2.0);
++        reset();
++    }
++    void reset() noexcept override
++    {
++        for (auto& ch : stages)
++            ch.fill (0.0);
++        env = level = slowLevel = 0.0;
++        fast.value = slow.value = 0.0;
++        cutoffSmooth.value = 0.0;
++        armed = true;
++    }
++    void process (float* left, float* right, int n, const EffectParams& p, double) noexcept override
++    {
++        const auto base = logMap (p[acid::cutoff], 40.0, 12000.0);
++        const auto res = (double) p[acid::resonance];
++        const auto mod = (double) p[acid::envMod] * 6.0; // octaves
++        const auto decayCoeff = std::exp (-1.0 / (rate * logMap (p[acid::decay], 0.03, 1.6)));
++        const auto sensitivity = linMap (p[acid::accent], 0.5, 6.0);
++        const auto driveGain = dbGain (linMap (p[acid::drive], 0.0, 24.0));
++        const auto wet = (double) p[acid::mix], out = dbGain (linMap (p[acid::output], -12.0, 12.0));
++        const auto k = res * 3.95;
++        for (int i = 0; i < n; ++i)
++        {
++            const double inL = left[i], inR = right[i];
++            const auto mono = std::abs (0.5 * (inL + inR));
++            level = fast.next (mono);
++            slowLevel = slow.next (mono);
++            // a new note: the level jumps above its recent average (an accent: harder means further)
++            if (armed && level > slowLevel * 1.5 + 0.002)
++            {
++                env = std::min (1.0, std::max (env, level * sensitivity));
++                armed = false;
++            }
++            else if (level < slowLevel * 1.1)
++                armed = true;
++            env *= decayCoeff;
++            const auto hz = std::min (rate * 0.42, base * std::exp2 (mod * env));
++            const auto fc = cutoffSmooth.next (hz);
++            const auto g = 1.0 - std::exp (-twoPi * fc / rate);
++            double x[2] = { inL * driveGain, inR * driveGain };
++            double y[2];
++            for (int c = 0; c < 2; ++c)
++            {
++                auto& s = stages[(std::size_t) c];
++                const auto u = fastTanh (x[c] - k * s[3]);
++                s[0] += g * (u - s[0]);
++                s[1] += g * (s[0] - s[1]);
++                s[2] += g * (s[1] - s[2]);
++                s[3] += g * (s[2] - s[3]);
++                y[c] = s[3] * (1.0 + k * 0.5) / std::max (1.0, std::sqrt (driveGain));
++            }
++            left[i] = (float) ((inL + wet * (y[0] - inL)) * out);
++            right[i] = (float) ((inR + wet * (y[1] - inR)) * out);
++        }
++    }
++
++private:
++    double rate = 48000.0, env = 0.0, level = 0.0, slowLevel = 0.0;
++    bool armed = true;
++    Smooth fast, slow, cutoffSmooth;
++    std::array<std::array<double, 4>, 2> stages {};
++};
++
++// ---- Spool Echo ---------------------------------------------------------------------------------------------------
++namespace spool
++{
++enum { time, feedback, wow, saturation, tone, lowCut, pingPong, mix, count };
++}
++
++class SpoolEcho final : public Effect
++{
++public:
++    void prepare (double r) noexcept override
++    {
++        rate = r;
++        for (auto& d : lines)
++            d.prepare ((int) (rate * 6.5));
++        delaySmooth.prepare (rate, 120.0); // (a new time glides, as a tape's speed does)
++        reset();
++    }
++    void reset() noexcept override
++    {
++        for (auto& d : lines)
++            d.reset();
++        for (auto& f : toneFilters)
++            f.reset();
++        for (auto& f : cutFilters)
++            f.reset();
++        delaySmooth.value = 0.0;
++        wowPhase = flutterPhase = 0.0;
++        noise = 0.0;
++    }
++    int tailSamples() const noexcept override { return (int) (rate * 8.0); }
++    void process (float* left, float* right, int n, const EffectParams& p, double bpm) noexcept override
++    {
++        const auto beats = delayDivisions[choice (p[spool::time], delayDivisionCount)].beats;
++        const auto target = std::min (rate * 6.0, beats * 60.0 / safeBpm (bpm) * rate);
++        if (delaySmooth.value <= 0.0)
++            delaySmooth.value = target;
++        const auto fb = linMap (p[spool::feedback], 0.0, 1.05);
++        const auto wowDepth = (double) p[spool::wow];
++        const auto sat = linMap (p[spool::saturation], 0.3, 4.0);
++        const auto wet = (double) p[spool::mix], cross = (double) p[spool::pingPong];
++        for (auto& f : toneFilters)
++            f.setHz (rate, logMap (p[spool::tone], 900.0, 14000.0));
++        for (auto& f : cutFilters)
++            f.setHz (rate, logMap (p[spool::lowCut], 20.0, 900.0));
++        const auto wowInc = 0.55 / rate, flutterInc = 6.3 / rate;
++        for (int i = 0; i < n; ++i)
++        {
++            const auto d = delaySmooth.next (target);
++            wowPhase += wowInc;
++            flutterPhase += flutterInc;
++            if (wowPhase >= 1.0)
++                wowPhase -= 1.0;
++            if (flutterPhase >= 1.0)
++                flutterPhase -= 1.0;
++            noiseState = noiseState * 1664525u + 1013904223u;
++            noise += 0.0005 * (((double) (noiseState >> 8) / 16777216.0 - 0.5) - noise);
++            const auto mod = wowDepth * rate * (0.0026 * std::sin (twoPi * wowPhase) + 0.00035 * std::sin (twoPi * flutterPhase) + 0.02 * noise);
++            const double inL = left[i], inR = right[i];
++            double echo[2];
++            for (int c = 0; c < 2; ++c)
++            {
++                auto e = lines[(std::size_t) c].read (d + mod * (c == 0 ? 1.0 : 0.93));
++                e = toneFilters[(std::size_t) c].lowpass (e);
++                e = cutFilters[(std::size_t) c].highpass (e);
++                echo[c] = fastTanh (e * sat) / sat * std::min (1.0, sat); // (the tape's soft ceiling)
++            }
++            // ping-pong: the input goes into the left head only and the repeats cross over to the other side
++            const auto toL = inL * (1.0 - cross) + 0.5 * (inL + inR) * cross + fb * ((1.0 - cross) * echo[0] + cross * echo[1]);
++            const auto toR = inR * (1.0 - cross) + fb * ((1.0 - cross) * echo[1] + cross * echo[0]);
++            lines[0].push (toL);
++            lines[1].push (toR);
++            left[i] = (float) (inL + wet * echo[0]);
++            right[i] = (float) (inR + wet * echo[1]);
++        }
++    }
++
++private:
++    double rate = 48000.0, wowPhase = 0.0, flutterPhase = 0.0, noise = 0.0;
++    std::uint32_t noiseState = 22222u;
++    std::array<DelayLine, 2> lines;
++    std::array<OnePole, 2> toneFilters, cutFilters;
++    Smooth delaySmooth;
++};
++
++// ---- Spring Tank --------------------------------------------------------------------------------------------------
++namespace spring
++{
++enum { decay, tension, drip, tone, width, mix, count };
++}
++
++class SpringTank final : public Effect
++{
++public:
++    void prepare (double r) noexcept override
++    {
++        rate = r;
++        for (auto& t : tanks)
++        {
++            t.loop.prepare ((int) (rate * 0.2));
++            t.diffuse.prepare ((int) (rate * 0.0071));
++        }
++        reset();
++    }
++    void reset() noexcept override
++    {
++        for (auto& t : tanks)
++        {
++            t.loop.reset();
++            t.diffuse.reset();
++            for (auto& a : t.chirp)
++                a.reset();
++            t.damp.reset();
++            t.dc.reset();
++        }
++    }
++    int tailSamples() const noexcept override { return (int) (rate * 6.0); }
++    void process (float* left, float* right, int n, const EffectParams& p, double) noexcept override
++    {
++        const auto rt = logMap (p[spring::decay], 0.4, 5.0);
++        const auto lengthSec = linMap (p[spring::tension], 0.026, 0.068);
++        const auto a = linMap (p[spring::drip], 0.35, 0.78);
++        const auto wet = (double) p[spring::mix], spread = (double) p[spring::width];
++        for (auto& t : tanks)
++        {
++            t.damp.setHz (rate, logMap (p[spring::tone], 1500.0, 9000.0));
++            t.dc.prepare (rate);
++        }
++        for (int i = 0; i < n; ++i)
++        {
++            const double inL = left[i], inR = right[i];
++            double y[2];
++            for (int c = 0; c < 2; ++c)
++            {
++                auto& t = tanks[(std::size_t) c];
++                const auto length = lengthSec * rate * (c == 0 ? 1.0 : 1.137);
++                const auto g = std::pow (10.0, -3.0 * length / (rt * rate));
++                const auto input = c == 0 ? inL : inR;
++                // the spring's dispersion: high frequencies arrive first (the chirp), the "drip"
++                auto x = input * 0.6;
++                for (auto& ap : t.chirp)
++                    x = ap.run (x, a);
++                const auto back = t.damp.lowpass (t.loop.read (length));
++                auto v = t.diffuse.run (x + g * back, 0.6);
++                v = t.dc.run (fastTanh (v * 0.8) / 0.8);
++                t.loop.push (v);
++                y[c] = back;
++            }
++            const auto mid = 0.5 * (y[0] + y[1]), side = 0.5 * (y[0] - y[1]) * spread;
++            left[i] = (float) (inL + wet * (mid + side) * 1.4);
++            right[i] = (float) (inR + wet * (mid - side) * 1.4);
++        }
++    }
++
++private:
++    struct Tank
++    {
++        DelayLine loop;
++        AllpassDelay diffuse;
++        std::array<FirstOrderAllpass, 14> chirp;
++        OnePole damp;
++        DcBlock dc;
++    };
++    double rate = 48000.0;
++    std::array<Tank, 2> tanks;
++};
++
++// ---- Rumble Forge -------------------------------------------------------------------------------------------------
++namespace rumble
++{
++enum { size, lowpass, drive, duckDepth, duckRelease, level, dry, count };
++}
++
++class RumbleForge final : public Effect
++{
++public:
++    void prepare (double r) noexcept override
++    {
++        rate = r;
++        const double diffuseMs[] = { 13.1, 19.3, 29.7, 37.1 };
++        for (std::size_t k = 0; k < diffusers.size(); ++k)
++            diffusers[k].prepare ((int) (rate * diffuseMs[k] * 0.001));
++        for (auto& d : fdn)
++            d.prepare ((int) (rate * 0.12));
++        hp.highpass (rate, 28.0, 0.707);
++        duckSmooth.prepare (rate, 1.5);
++        reset();
++    }
++    void reset() noexcept override
++    {
++        for (auto& d : diffusers)
++            d.reset();
++        for (auto& d : fdn)
++            d.reset();
++        for (auto& f : loopDamp)
++            f.reset();
++        lp1.reset();
++        lp2.reset();
++        hp.reset();
++        duckSmooth.value = 1.0;
++    }
++    void setSongPosition (double ticks) noexcept override { clock.setSongPosition (ticks); }
++    void setPlaying (bool on) noexcept override { clock.setPlaying (on); }
++    int tailSamples() const noexcept override { return (int) (rate * 6.0); }
++    void process (float* left, float* right, int n, const EffectParams& p, double bpm) noexcept override
++    {
++        const auto rt = logMap (p[rumble::size], 0.3, 4.5);
++        const auto cutoff = logMap (p[rumble::lowpass], 40.0, 450.0);
++        lp1.lowpass (rate, cutoff, 0.707);
++        lp2.lowpass (rate, cutoff, 0.707);
++        for (auto& f : loopDamp)
++            f.setHz (rate, cutoff * 3.0);
++        const auto driveGain = dbGain (linMap (p[rumble::drive], 0.0, 30.0));
++        const auto depth = (double) p[rumble::duckDepth];
++        const auto release = linMap (p[rumble::duckRelease], 0.1, 1.0);
++        const auto amount = dbGain (linMap (p[rumble::level], -24.0, 12.0));
++        const auto dryGain = (double) p[rumble::dry];
++        const double fdnMs[] = { 51.3, 67.1, 79.9, 97.7 };
++        std::array<double, 4> gains {};
++        for (std::size_t k = 0; k < 4; ++k)
++            gains[k] = std::pow (10.0, -3.0 * fdnMs[k] * 0.001 / rt);
++        const auto perSample = safeBpm (bpm) / 60.0 / rate;
++        auto beat = clock.start();
++        for (int i = 0; i < n; ++i)
++        {
++            const double inL = left[i], inR = right[i];
++            auto x = 0.5 * (inL + inR);
++            for (auto& d : diffusers)
++                x = d.run (x, 0.62);
++            std::array<double, 4> o {};
++            for (std::size_t k = 0; k < 4; ++k)
++                o[k] = loopDamp[k].lowpass (fdn[k].read (fdnMs[k] * 0.001 * rate)) * gains[k];
++            // Hadamard mix (energy-preserving), the input into every line
++            const auto s0 = o[0] + o[1], d0 = o[0] - o[1], s1 = o[2] + o[3], d1 = o[2] - o[3];
++            fdn[0].push (0.5 * (s0 + s1) + x);
++            fdn[1].push (0.5 * (d0 + d1) + x);
++            fdn[2].push (0.5 * (s0 - s1) + x);
++            fdn[3].push (0.5 * (d0 - d1) + x);
++            auto tail = lp2.run (lp1.run (0.25 * (o[0] + o[1] + o[2] + o[3])));
++            tail = hp.run (fastTanh (tail * driveGain) / std::sqrt (driveGain));
++            // the beat ducks the tail: down at each quarter, back up over `release` of the beat
++            const auto phase = beat - std::floor (beat);
++            const auto t = std::min (1.0, phase / release);
++            const auto duck = duckSmooth.next (1.0 - depth * (1.0 - t * t * (3.0 - 2.0 * t)));
++            beat += perSample;
++            const auto wet = tail * amount * duck;
++            left[i] = (float) (inL * dryGain + wet);
++            right[i] = (float) (inR * dryGain + wet);
++        }
++        clock.advance (n, perSample);
++    }
++
++private:
++    double rate = 48000.0;
++    BeatClock clock;
++    std::array<AllpassDelay, 4> diffusers;
++    std::array<DelayLine, 4> fdn;
++    std::array<OnePole, 4> loopDamp;
++    Biquad lp1, lp2, hp;
++    Smooth duckSmooth;
++};
++
++// ---- Grit Sampler -------------------------------------------------------------------------------------------------
++namespace grit
++{
++enum { rateParam, bits, filter, drive, jitter, mix, output, count };
++}
++
++class GritSampler final : public Effect
++{
++public:
++    void prepare (double r) noexcept override
++    {
++        rate = r;
++        reset();
++    }
++    void reset() noexcept override
++    {
++        for (auto& f : pre)
++            f.reset();
++        for (auto& f : post)
++            f.reset();
++        held = { 0.0, 0.0 };
++        phase = 1.0;
++    }
++    void process (float* left, float* right, int n, const EffectParams& p, double) noexcept override
++    {
++        const auto target = logMap (p[grit::rateParam], 4000.0, 48000.0);
++        const auto levels = std::exp2 (linMap (p[grit::bits], 4.0, 16.0) - 1.0);
++        const auto filterAmount = (double) p[grit::filter];
++        const auto edge = std::min (rate * 0.45, target * (0.5 - 0.15 * filterAmount) + (1.0 - filterAmount) * 20000.0);
++        for (std::size_t c = 0; c < 2; ++c)
++        {
++            pre[c].lowpass (rate, edge, 0.707);
++            post[c].lowpass (rate, edge, 0.707);
++        }
++        const auto driveGain = dbGain (linMap (p[grit::drive], 0.0, 18.0));
++        const auto jit = (double) p[grit::jitter] * 0.3;
++        const auto wet = (double) p[grit::mix], out = dbGain (linMap (p[grit::output], -12.0, 12.0));
++        const auto inc = target / rate;
++        for (int i = 0; i < n; ++i)
++        {
++            const double in[2] = { left[i], right[i] };
++            double filtered[2];
++            for (std::size_t c = 0; c < 2; ++c)
++                filtered[c] = pre[c].run (in[c] * driveGain);
++            phase += inc;
++            if (phase >= 1.0)
++            {
++                state = state * 1664525u + 1013904223u;
++                phase -= 1.0 - jit * ((double) (state >> 8) / 16777216.0 - 0.5) * inc;
++                for (std::size_t c = 0; c < 2; ++c)
++                {
++                    const auto x = std::clamp (filtered[c], -1.0, 1.0);
++                    held[c] = std::round (x * levels) / levels;
++                }
++            }
++            double y[2];
++            for (std::size_t c = 0; c < 2; ++c)
++                y[c] = post[c].run (held[c]) / std::sqrt (driveGain);
++            left[i] = (float) ((in[0] + wet * (y[0] - in[0])) * out);
++            right[i] = (float) ((in[1] + wet * (y[1] - in[1])) * out);
++        }
++    }
++
++private:
++    double rate = 48000.0, phase = 1.0;
++    std::uint32_t state = 12345u;
++    std::array<double, 2> held {};
++    std::array<Biquad, 2> pre, post;
++};
++
++// ---- Valve Heat ---------------------------------------------------------------------------------------------------
++namespace valve
++{
++enum { drive, bias, tone, low, mix, output, count };
++}
++
++class ValveHeat final : public Effect
++{
++public:
++    void prepare (double r) noexcept override
++    {
++        rate = r;
++        for (auto& d : dc)
++            d.prepare (rate);
++        reset();
++    }
++    void reset() noexcept override
++    {
++        for (auto& d : dc)
++            d.reset();
++        for (auto& f : split)
++            f.reset();
++        for (auto& f : lowShelf)
++            f.reset();
++    }
++    void process (float* left, float* right, int n, const EffectParams& p, double) noexcept override
++    {
++        const auto driveDb = linMap (p[valve::drive], 0.0, 36.0);
++        const auto g = dbGain (driveDb);
++        const auto b = linMap (p[valve::bias], 0.0, 0.6);
++        const auto tilt = linMap (p[valve::tone], -1.0, 1.0);
++        const auto lowBoost = dbGain (linMap (p[valve::low], 0.0, 9.0)) - 1.0;
++        const auto wet = (double) p[valve::mix], out = dbGain (linMap (p[valve::output], -18.0, 6.0));
++        const auto makeup = 1.0 / std::max (0.35, fastTanh (g * 0.5) * 1.6);
++        const auto offset = fastTanh (b);
++        for (std::size_t c = 0; c < 2; ++c)
++        {
++            split[c].setHz (rate, 900.0);
++            lowShelf[c].setHz (rate, 120.0);
++        }
++        float* io[2] = { left, right };
++        for (int i = 0; i < n; ++i)
++            for (std::size_t c = 0; c < 2; ++c)
++            {
++                const double x = io[c][i];
++                auto v = x + lowBoost * lowShelf[c].lowpass (x);
++                v = fastTanh (v * g + b) - offset;                   // the tube: asymmetric, even harmonics from the bias
++                v = dc[c].run (v) * makeup;
++                const auto lo = split[c].lowpass (v), hi = v - lo; // tilt around 900 Hz
++                v = lo * (1.0 - 0.5 * tilt) + hi * (1.0 + 0.5 * tilt);
++                io[c][i] = (float) ((x + wet * (v - x)) * out);
++            }
++    }
++
++private:
++    double rate = 48000.0;
++    std::array<DcBlock, 2> dc;
++    std::array<OnePole, 2> split, lowShelf;
++};
++
++// ---- Phase Four ---------------------------------------------------------------------------------------------------
++namespace phase4
++{
++enum { rateParam, sync, syncRate, depth, feedback, centre, stages, stereo, mix, count };
++}
++
++class PhaseFour final : public Effect
++{
++public:
++    void prepare (double r) noexcept override
++    {
++        rate = r;
++        reset();
++    }
++    void reset() noexcept override
++    {
++        for (auto& ch : chains)
++            for (auto& a : ch)
++                a.reset();
++        last = { 0.0, 0.0 };
++        freePhase = 0.0;
++    }
++    void setSongPosition (double ticks) noexcept override { clock.setSongPosition (ticks); }
++    void setPlaying (bool on) noexcept override { clock.setPlaying (on); }
++    void process (float* left, float* right, int n, const EffectParams& p, double bpm) noexcept override
++    {
++        const auto synced = p[phase4::sync] >= 0.5f;
++        const auto perSample = safeBpm (bpm) / 60.0 / rate;
++        const auto periodBeats = sweepDivisions[choice (p[phase4::syncRate], sweepDivisionCount)].beats;
++        const auto hz = logMap (p[phase4::rateParam], 0.02, 8.0);
++        const auto depth = (double) p[phase4::depth] * 2.5; // octaves either side
++        const auto fb = linMap (p[phase4::feedback], 0.0, 0.85);
++        const auto centre = logMap (p[phase4::centre], 150.0, 3500.0);
++        const auto count = 4 * (1 + choice (p[phase4::stages], 3));
++        const auto offset = (double) p[phase4::stereo] * 0.5;
++        const auto wet = (double) p[phase4::mix];
++        auto beat = clock.start();
++        float* io[2] = { left, right };
++        for (int i = 0; i < n; ++i)
++        {
++            const auto ph = synced ? beat / periodBeats : freePhase;
++            beat += perSample;
++            freePhase += hz / rate;
++            if (freePhase >= 1.0)
++                freePhase -= 1.0;
++            for (std::size_t c = 0; c < 2; ++c)
++            {
++                const auto lfo = std::sin (twoPi * (ph + (c == 1 ? offset : 0.0)));
++                const auto f = std::min (rate * 0.45, centre * std::exp2 (depth * lfo));
++                const auto t = std::tan (pi * f / rate);
++                const auto a = (t - 1.0) / (t + 1.0);
++                const double x = io[c][i];
++                auto v = x + fb * last[c];
++                for (int s = 0; s < count; ++s)
++                    v = chains[c][(std::size_t) s].run (v, a);
++                last[c] = fastTanh (v);
++                io[c][i] = (float) (x * (1.0 - 0.5 * wet) + v * 0.5 * wet); // (dry + all-passed: the notches)
++            }
++        }
++        clock.advance (n, perSample);
++    }
++
++private:
++    double rate = 48000.0, freePhase = 0.0;
++    BeatClock clock;
++    std::array<std::array<FirstOrderAllpass, 12>, 2> chains;
++    std::array<double, 2> last {};
++};
++
++// ---- Club Clip ----------------------------------------------------------------------------------------------------
++namespace clip
++{
++enum { input, ceiling, knee, output, mix, count };
++}
++
++class ClubClip final : public Effect
++{
++public:
++    static constexpr int factor = 4;
++    void prepare (double r) noexcept override
++    {
++        rate = r;
++        for (auto& ch : down)
++            for (auto& b : ch)
++                b.lowpass (rate * factor, std::min (20000.0, rate * 0.45), 0.7071);
++        reset();
++    }
++    void reset() noexcept override
++    {
++        for (auto& ch : down)
++            for (auto& b : ch)
++                b.reset();
++        previous = { 0.0, 0.0 };
++    }
++    int latencySamples() const noexcept override { return 0; }
++    void process (float* left, float* right, int n, const EffectParams& p, double) noexcept override
++    {
++        const auto gain = dbGain (linMap (p[clip::input], 0.0, 24.0));
++        const auto ceiling = dbGain (linMap (p[clip::ceiling], -12.0, 0.0));
++        const auto kneeAmount = (double) p[clip::knee];
++        const auto threshold = ceiling * (1.0 - 0.75 * kneeAmount);
++        const auto out = dbGain (linMap (p[clip::output], -12.0, 6.0));
++        const auto wet = (double) p[clip::mix];
++        const auto shape = [&] (double x) noexcept {
++            const auto a = std::abs (x);
++            if (a <= threshold)
++                return x;
++            const auto room = ceiling - threshold;
++            const auto y = room > 1.0e-9 ? threshold + room * fastTanh ((a - threshold) / room) : ceiling;
++            return std::copysign (std::min (y, ceiling), x);
++        };
++        float* io[2] = { left, right };
++        for (int i = 0; i < n; ++i)
++            for (std::size_t c = 0; c < 2; ++c)
++            {
++                const double x = io[c][i] * gain;
++                double y = 0.0;
++                for (int k = 1; k <= factor; ++k) // up (linear), clip, down (two Butterworth sections)
++                {
++                    const auto u = previous[c] + (x - previous[c]) * (double) k / factor;
++                    y = down[c][1].run (down[c][0].run (shape (u)));
++                }
++                previous[c] = x;
++                const double dry = io[c][i];
++                io[c][i] = (float) ((dry + wet * (y - dry)) * out);
++            }
++    }
++
++private:
++    double rate = 48000.0;
++    std::array<double, 2> previous {};
++    std::array<std::array<Biquad, 2>, 2> down;
++};
++
++// ---- Step Gate ----------------------------------------------------------------------------------------------------
++namespace gate
++{
++enum { pattern, rateParam, depth, length, attack, release, swing, mix, count };
++struct Pattern
++{
++    const char* name;
++    const char* steps; // 16: x = open
++};
++constexpr Pattern patterns[] = {
++    { "Stutter", "xxxxxxxxxxxxxxxx" },    { "Eighths", "x.x.x.x.x.x.x.x." },  { "Offbeats", "..x...x...x...x." },
++    { "Quarters", "x...x...x...x..." },   { "Gallop", "x.xxx.xxx.xxx.xx" },   { "Reverse gallop", "xx.xxx.xxx.xxx.x" },
++    { "Trance", "x.xx.x.xx.x.x.xx" },     { "Tresillo", "x..x..x..x..x.x." }, { "Broken", "x.x..x.x..x.x..x" },
++    { "Triplet feel", "xxx.xxx.xxx.xxx." }, { "Pairs", "x..xx..xx..xx..x" }, { "Backbeat", "....x.......x..." },
++    { "Bar", "x.......x......." },        { "Chop", "xx..xx..xx..xx.." }, { "Syncopate", "x.x.xx.x.x.xx.x." },
++    { "Sparse", "x..x.x..x..x.x.." },
++};
++constexpr int patternCount = (int) std::size (patterns);
++} // namespace gate
++
++class StepGate final : public Effect
++{
++public:
++    void prepare (double r) noexcept override
++    {
++        rate = r;
++        reset();
++    }
++    void reset() noexcept override { level = 1.0; }
++    void setSongPosition (double ticks) noexcept override { clock.setSongPosition (ticks); }
++    void setPlaying (bool on) noexcept override { clock.setPlaying (on); }
++    void process (float* left, float* right, int n, const EffectParams& p, double bpm) noexcept override
++    {
++        const auto& pat = gate::patterns[choice (p[gate::pattern], gate::patternCount)];
++        const auto stepBeats = gateRates[choice (p[gate::rateParam], gateRateCount)].beats;
++        const auto depth = (double) p[gate::depth];
++        const auto open = linMap (p[gate::length], 0.1, 1.0);
++        const auto up = std::exp (-1.0 / (rate * logMap (p[gate::attack], 0.0005, 0.03)));
++        const auto down = std::exp (-1.0 / (rate * logMap (p[gate::release], 0.001, 0.25)));
++        const auto swing = linMap (p[gate::swing], 0.0, 0.6);
++        const auto wet = (double) p[gate::mix];
++        const auto perSample = safeBpm (bpm) / 60.0 / rate;
++        auto beat = clock.start();
++        for (int i = 0; i < n; ++i)
++        {
++            auto stepPos = beat / stepBeats;
++            beat += perSample;
++            const auto stepIndex = (long long) std::floor (stepPos);
++            auto within = stepPos - (double) stepIndex;
++            if ((stepIndex & 1) != 0) // the swung (odd) steps start later
++                within = (within - swing * 0.5) / (1.0 - swing * 0.5);
++            const auto index = (int) (((stepIndex % 16) + 16) % 16);
++            const bool on = pat.steps[index] == 'x' && within >= 0.0 && within < open;
++            const auto target = on ? 1.0 : 1.0 - depth;
++            const auto coeff = target > level ? up : down;
++            level = target + coeff * (level - target);
++            const auto g = 1.0 + wet * (level - 1.0);
++            left[i] = (float) (left[i] * g);
++            right[i] = (float) (right[i] * g);
++        }
++        clock.advance (n, perSample);
++    }
++
++private:
++    double rate = 48000.0, level = 1.0;
++    BeatClock clock;
++};
++
++// ---- Kick Pump ----------------------------------------------------------------------------------------------------
++namespace pump
++{
++enum { rateParam, depth, hold, release, curve, offset, count };
++}
++
++class KickPump final : public Effect
++{
++public:
++    void prepare (double r) noexcept override
++    {
++        rate = r;
++        smooth.prepare (rate, 1.2);
++        reset();
++    }
++    void reset() noexcept override { smooth.value = 1.0; }
++    void setSongPosition (double ticks) noexcept override { clock.setSongPosition (ticks); }
++    void setPlaying (bool on) noexcept override { clock.setPlaying (on); }
++    void process (float* left, float* right, int n, const EffectParams& p, double bpm) noexcept override
++    {
++        const auto period = pumpDivisions[choice (p[pump::rateParam], pumpDivisionCount)].beats;
++        const auto depth = (double) p[pump::depth];
++        const auto hold = linMap (p[pump::hold], 0.0, 0.3);
++        const auto release = linMap (p[pump::release], 0.1, 1.0);
++        const auto power = 1.0 + 4.0 * (double) p[pump::curve];
++        const auto offset = linMap (p[pump::offset], 0.0, 0.5);
++        const auto perSample = safeBpm (bpm) / 60.0 / rate;
++        auto beat = clock.start();
++        for (int i = 0; i < n; ++i)
++        {
++            auto ph = beat / period - offset;
++            ph -= std::floor (ph);
++            beat += perSample;
++            double shape = 0.0;
++            if (ph >= hold)
++                shape = 1.0 - std::pow (1.0 - std::min (1.0, (ph - hold) / release), power);
++            const auto g = smooth.next (1.0 - depth * (1.0 - shape));
++            left[i] = (float) (left[i] * g);
++            right[i] = (float) (right[i] * g);
++        }
++        clock.advance (n, perSample);
++    }
++
++private:
++    double rate = 48000.0;
++    BeatClock clock;
++    Smooth smooth;
++};
++
++std::string divisionText (const Division* list, int count, float v) { return list[choice (v, count)].name; }
++std::string percent (float v) { return fmt ("%.0f%%", (double) v * 100.0); }
++std::string hzText (double hz) { return hz >= 1000.0 ? fmt ("%.2f kHz", hz / 1000.0) : fmt ("%.0f Hz", hz); }
++std::string dbText (double db) { return fmt ("%+.1f dB", db); }
++std::string msText (double s) { return s >= 1.0 ? fmt ("%.2f s", s) : fmt ("%.0f ms", s * 1000.0); }
++} // namespace
++
++bool isTechno (EffectKind kind) noexcept
++{
++    switch (kind)
++    {
++        case EffectKind::acidSquelch:
++        case EffectKind::spoolEcho:
++        case EffectKind::springTank:
++        case EffectKind::rumbleForge:
++        case EffectKind::gritSampler:
++        case EffectKind::valveHeat:
++        case EffectKind::phaseFour:
++        case EffectKind::clubClip:
++        case EffectKind::stepGate:
++        case EffectKind::kickPump:
++            return true;
++        default:
++            return false;
++    }
++}
++
++const EffectInfo& info (EffectKind kind)
++{
++    static const EffectInfo acidInfo { "Acid Squelch",
++                                       { { "Cutoff", 0.35f }, { "Resonance", 0.7f }, { "Env mod", 0.6f }, { "Decay", 0.35f },
++                                         { "Accent", 0.5f }, { "Drive", 0.25f }, { "Mix", 1.0f }, { "Output", 0.5f } } };
++    static const EffectInfo spoolInfo { "Spool Echo",
++                                        { { "Time", choiceValue (6, delayDivisionCount) }, { "Feedback", 0.45f }, { "Wow & flutter", 0.3f },
++                                          { "Saturation", 0.4f }, { "Tone", 0.55f }, { "Low cut", 0.3f }, { "Ping-pong", 0.0f }, { "Mix", 0.35f } } };
++    static const EffectInfo springInfo { "Spring Tank", { { "Decay", 0.45f }, { "Tension", 0.5f }, { "Drip", 0.55f }, { "Tone", 0.5f },
++                                                          { "Width", 0.7f }, { "Mix", 0.3f } } };
++    static const EffectInfo rumbleInfo { "Rumble Forge", { { "Size", 0.55f }, { "Low-pass", 0.45f }, { "Drive", 0.35f }, { "Duck depth", 0.8f },
++                                                           { "Duck release", 0.6f }, { "Rumble", 0.6f }, { "Dry", 1.0f } } };
++    static const EffectInfo gritInfo { "Grit Sampler", { { "Rate", 0.55f }, { "Bits", 0.67f }, { "Filter", 0.6f }, { "Drive", 0.2f },
++                                                         { "Jitter", 0.1f }, { "Mix", 1.0f }, { "Output", 0.5f } } };
++    static const EffectInfo valveInfo { "Valve Heat", { { "Drive", 0.35f }, { "Bias", 0.3f }, { "Tone", 0.5f }, { "Low", 0.2f },
++                                                        { "Mix", 1.0f }, { "Output", 0.75f } } };
++    static const EffectInfo phaseInfo { "Phase Four",
++                                        { { "Rate", 0.35f }, { "Sync", 0.0f }, { "Sync rate", choiceValue (2, sweepDivisionCount) },
++                                          { "Depth", 0.6f }, { "Feedback", 0.5f }, { "Centre", 0.45f }, { "Stages", 0.0f }, { "Stereo", 0.5f },
++                                          { "Mix", 1.0f } } };
++    static const EffectInfo clipInfo { "Club Clip", { { "Input", 0.0f }, { "Ceiling", 1.0f }, { "Knee", 0.3f }, { "Output", 2.0f / 3.0f },
++                                                      { "Mix", 1.0f } } };
++    static const EffectInfo gateInfo { "Step Gate",
++                                       { { "Pattern", 0.0f }, { "Rate", choiceValue (1, gateRateCount) }, { "Depth", 1.0f }, { "Length", 0.6f },
++                                         { "Attack", 0.2f }, { "Release", 0.25f }, { "Swing", 0.0f }, { "Mix", 1.0f } } };
++    static const EffectInfo pumpInfo { "Kick Pump", { { "Rate", choiceValue (1, pumpDivisionCount) }, { "Depth", 0.75f }, { "Hold", 0.1f },
++                                                      { "Release", 0.6f }, { "Curve", 0.4f }, { "Offset", 0.0f } } };
++    static_assert (acid::count == 8 && spool::count == 8 && spring::count == 6 && rumble::count == 7 && grit::count == 7
++                   && valve::count == 6 && phase4::count == 9 && clip::count == 5 && gate::count == 8 && pump::count == 6);
++    switch (kind)
++    {
++        case EffectKind::acidSquelch: return acidInfo;
++        case EffectKind::spoolEcho: return spoolInfo;
++        case EffectKind::springTank: return springInfo;
++        case EffectKind::rumbleForge: return rumbleInfo;
++        case EffectKind::gritSampler: return gritInfo;
++        case EffectKind::valveHeat: return valveInfo;
++        case EffectKind::phaseFour: return phaseInfo;
++        case EffectKind::clubClip: return clipInfo;
++        case EffectKind::stepGate: return gateInfo;
++        default: return pumpInfo;
++    }
++}
++
++std::string paramText (EffectKind kind, int param, float v, double)
++{
++    switch (kind)
++    {
++        case EffectKind::acidSquelch:
++            switch (param)
++            {
++                case acid::cutoff: return hzText (logMap (v, 40.0, 12000.0));
++                case acid::envMod: return fmt ("%.1f oct", (double) v * 6.0);
++                case acid::decay: return msText (logMap (v, 0.03, 1.6));
++                case acid::drive: return dbText (linMap (v, 0.0, 24.0));
++                case acid::output: return dbText (linMap (v, -12.0, 12.0));
++                default: return percent (v);
++            }
++        case EffectKind::spoolEcho:
++            switch (param)
++            {
++                case spool::time: return divisionText (delayDivisions, delayDivisionCount, v);
++                case spool::tone: return hzText (logMap (v, 900.0, 14000.0));
++                case spool::lowCut: return hzText (logMap (v, 20.0, 900.0));
++                case spool::feedback: return fmt ("%.0f%%", linMap (v, 0.0, 105.0));
++                default: return percent (v);
++            }
++        case EffectKind::springTank:
++            switch (param)
++            {
++                case spring::decay: return msText (logMap (v, 0.4, 5.0));
++                case spring::tension: return msText (linMap (v, 0.026, 0.068));
++                case spring::tone: return hzText (logMap (v, 1500.0, 9000.0));
++                default: return percent (v);
++            }
++        case EffectKind::rumbleForge:
++            switch (param)
++            {
++                case rumble::size: return msText (logMap (v, 0.3, 4.5));
++                case rumble::lowpass: return hzText (logMap (v, 40.0, 450.0));
++                case rumble::drive: return dbText (linMap (v, 0.0, 30.0));
++                case rumble::duckRelease: return fmt ("%.0f%% of a beat", linMap (v, 10.0, 100.0));
++                case rumble::level: return dbText (linMap (v, -24.0, 12.0));
++                default: return percent (v);
++            }
++        case EffectKind::gritSampler:
++            switch (param)
++            {
++                case grit::rateParam: return hzText (logMap (v, 4000.0, 48000.0));
++                case grit::bits: return fmt ("%.1f bit", linMap (v, 4.0, 16.0));
++                case grit::drive: return dbText (linMap (v, 0.0, 18.0));
++                case grit::output: return dbText (linMap (v, -12.0, 12.0));
++                default: return percent (v);
++            }
++        case EffectKind::valveHeat:
++            switch (param)
++            {
++                case valve::drive: return dbText (linMap (v, 0.0, 36.0));
++                case valve::tone: return fmt ("%+.0f", linMap (v, -100.0, 100.0));
++                case valve::low: return dbText (linMap (v, 0.0, 9.0));
++                case valve::output: return dbText (linMap (v, -18.0, 6.0));
++                default: return percent (v);
++            }
++        case EffectKind::phaseFour:
++            switch (param)
++            {
++                case phase4::rateParam: return fmt ("%.2f Hz", logMap (v, 0.02, 8.0));
++                case phase4::sync: return v >= 0.5f ? "Tempo" : "Free";
++                case phase4::syncRate: return divisionText (sweepDivisions, sweepDivisionCount, v);
++                case phase4::centre: return hzText (logMap (v, 150.0, 3500.0));
++                case phase4::stages: return fmt ("%.0f stages", 4.0 * (1 + choice (v, 3)));
++                case phase4::stereo: return fmt ("%.0f deg", (double) v * 180.0);
++                default: return percent (v);
++            }
++        case EffectKind::clubClip:
++            switch (param)
++            {
++                case clip::input: return dbText (linMap (v, 0.0, 24.0));
++                case clip::ceiling: return dbText (linMap (v, -12.0, 0.0));
++                case clip::knee: return v < 0.05f ? std::string ("Hard") : percent (v);
++                case clip::output: return dbText (linMap (v, -12.0, 6.0));
++                default: return percent (v);
++            }
++        case EffectKind::stepGate:
++            switch (param)
++            {
++                case gate::pattern: return gate::patterns[choice (v, gate::patternCount)].name;
++                case gate::rateParam: return divisionText (gateRates, gateRateCount, v);
++                case gate::attack: return msText (logMap (v, 0.0005, 0.03));
++                case gate::release: return msText (logMap (v, 0.001, 0.25));
++                case gate::length: return fmt ("%.0f%%", linMap (v, 10.0, 100.0));
++                case gate::swing: return fmt ("%.0f%%", linMap (v, 0.0, 60.0));
++                default: return percent (v);
++            }
++        case EffectKind::kickPump:
++            switch (param)
++            {
++                case pump::rateParam: return divisionText (pumpDivisions, pumpDivisionCount, v);
++                case pump::hold: return fmt ("%.0f%%", linMap (v, 0.0, 30.0));
++                case pump::release: return fmt ("%.0f%%", linMap (v, 10.0, 100.0));
++                case pump::offset: return fmt ("%.0f%%", linMap (v, 0.0, 50.0));
++                default: return percent (v);
++            }
++        default:
++            return percent (v);
++    }
++}
++
++std::unique_ptr<Effect> make (EffectKind kind)
++{
++    switch (kind)
++    {
++        case EffectKind::acidSquelch: return std::make_unique<AcidSquelch>();
++        case EffectKind::spoolEcho: return std::make_unique<SpoolEcho>();
++        case EffectKind::springTank: return std::make_unique<SpringTank>();
++        case EffectKind::rumbleForge: return std::make_unique<RumbleForge>();
++        case EffectKind::gritSampler: return std::make_unique<GritSampler>();
++        case EffectKind::valveHeat: return std::make_unique<ValveHeat>();
++        case EffectKind::phaseFour: return std::make_unique<PhaseFour>();
++        case EffectKind::clubClip: return std::make_unique<ClubClip>();
++        case EffectKind::stepGate: return std::make_unique<StepGate>();
++        case EffectKind::kickPump: return std::make_unique<KickPump>();
++        default: return nullptr;
++    }
++}
++} // namespace lynx::techno
+diff --git a/src/core/TechnoSuite.h b/src/core/TechnoSuite.h
+new file mode 100644
+index 0000000..bb45f26
+--- /dev/null
++++ b/src/core/TechnoSuite.h
+@@ -0,0 +1,30 @@
++#pragma once
++
++// LYNX Techno (LYNX for iOS, 2026-12): ten effects for techno production, LYNX's own designs in the spirit of the
++// classic studio gear of the genre (no model of any one product):
++//
++//   Acid Squelch   resonant ladder filter opened by the input's own envelope (the squelch of an acid line on any synth)
++//   Spool Echo     tape echo: tempo-synced head, wow and flutter, tape saturation and darkening repeats
++//   Spring Tank    spring reverb: dispersive "drip" and the springs' chirp, for dub techno chords
++//   Rumble Forge   the rumble under a techno kick: dark diffused tail, driven, ducked by the beat
++//   Grit Sampler   12-bit sampler grit: sample-rate and bit reduction with the old converters' filters
++//   Valve Heat     tube saturation: asymmetric drive, tilt tone
++//   Phase Four     analog phaser: 4 / 8 / 12 stages, feedback, tempo-synced sweep
++//   Club Clip      loudness clipper for kicks and the master: soft to hard knee, oversampled
++//   Step Gate      16-step tempo gate with patterns, swing and smoothing
++//   Kick Pump      the sidechain pump without a sidechain: a ducking curve locked to the beat
++//
++// Every parameter is 0 … 1 (EffectParams); the editors are the generated layouts (core/PluginLayout.cpp).
++
++#include <memory>
++#include <string>
++
++#include "core/Effects.h"
++
++namespace lynx::techno
++{
++bool isTechno (EffectKind kind) noexcept;
++const EffectInfo& info (EffectKind kind);
++std::string paramText (EffectKind kind, int param, float value01, double bpm);
++std::unique_ptr<Effect> make (EffectKind kind);
++} // namespace lynx::techno
 diff --git a/src/engine/JsfxFormat.cpp b/src/engine/JsfxFormat.cpp
 index c98a613..7638434 100644
 --- a/src/engine/JsfxFormat.cpp
@@ -245,6 +1479,36 @@ index c98a613..7638434 100644
      FxPtr fx (ysfx_new (config.get()));
      if (! ysfx_load_file (fx.get(), file.getFullPathName().toRawUTF8(), 0) || ! ysfx_compile (fx.get(), ysfx_compile_no_gfx))
      {
+diff --git a/src/engine/ProjectFile.cpp b/src/engine/ProjectFile.cpp
+index 1c4ad19..0438290 100644
+--- a/src/engine/ProjectFile.cpp
++++ b/src/engine/ProjectFile.cpp
+@@ -321,6 +321,16 @@ const char* effectId (EffectKind k)
+         case EffectKind::timeprism: return "timeprism"; // round 190ko
+         case EffectKind::harmonia: return "harmonia"; // round 190ko
+         case EffectKind::diptych: return "diptych"; // round 190vk
++        case EffectKind::acidSquelch: return "acidsquelch"; // LYNX Techno
++        case EffectKind::spoolEcho: return "spoolecho"; // LYNX Techno
++        case EffectKind::springTank: return "springtank"; // LYNX Techno
++        case EffectKind::rumbleForge: return "rumbleforge"; // LYNX Techno
++        case EffectKind::gritSampler: return "gritsampler"; // LYNX Techno
++        case EffectKind::valveHeat: return "valveheat"; // LYNX Techno
++        case EffectKind::phaseFour: return "phasefour"; // LYNX Techno
++        case EffectKind::clubClip: return "clubclip"; // LYNX Techno
++        case EffectKind::stepGate: return "stepgate"; // LYNX Techno
++        case EffectKind::kickPump: return "kickpump"; // LYNX Techno
+         case EffectKind::lynxTune: return "lynxTune";
+         case EffectKind::fruityPhaser: return "fruityPhaser";
+         case EffectKind::epochVerb: return "epochVerb";
+@@ -1431,7 +1441,7 @@ std::optional<EffectKind> effectFromId (const juce::String& id)
+                     EffectKind::scratcher, EffectKind::transmitter, EffectKind::flEmphasis, EffectKind::flTransporter,
+                     EffectKind::kilnChannel, EffectKind::fretChannel, EffectKind::shellChannel, EffectKind::strikeShaper, EffectKind::rackMixer,
+                     EffectKind::edison, EffectKind::anvilBus, EffectKind::corrode, EffectKind::soundboard, EffectKind::platter, EffectKind::timeprism, EffectKind::harmonia,
+-                    EffectKind::diptych })
++                    EffectKind::diptych, EffectKind::acidSquelch, EffectKind::spoolEcho, EffectKind::springTank, EffectKind::rumbleForge, EffectKind::gritSampler, EffectKind::valveHeat, EffectKind::phaseFour, EffectKind::clubClip, EffectKind::stepGate, EffectKind::kickPump })
+         if (id == effectId (k))
+             return k;
+ 
 diff --git a/src/engine/RemoteControl.cpp b/src/engine/RemoteControl.cpp
 index ac00066..bdae65f 100644
 --- a/src/engine/RemoteControl.cpp
@@ -312,15 +1576,17 @@ index a353b62..bb222f2 100644
      explicit RemoteControl (std::unique_ptr<Impl>);
 diff --git a/src/platform/IosSupport.cpp b/src/platform/IosSupport.cpp
 new file mode 100644
-index 0000000..54b5421
+index 0000000..eee9d4e
 --- /dev/null
 +++ b/src/platform/IosSupport.cpp
-@@ -0,0 +1,510 @@
+@@ -0,0 +1,604 @@
 +#include "platform/IosSupport.h"
 +#include "platform/IosTrackpad.h"
 +#include "ui/TouchInput.h"
 +#include "platform/McpServer.h"
 +#include "ui/Updater.h"
++#include "ui/WindowOwner.h"
++#include "ui/Workspace.h"
 +
 +#include <juce_gui_basics/juce_gui_basics.h>
 +
@@ -736,6 +2002,80 @@ index 0000000..54b5421
 +   #endif
 +}
 +
++// ---- windows on a phone: always on the screen, always closable, easy to switch -------------------------------------
++// LYNX's secondary windows (plugin editors, channel settings, dialogs) are windows of their own above the main one.
++
++bool isSecondaryWindow (juce::Component* c)
++{
++    auto* main = lynx::mainWindowComponent();
++    if (main == nullptr)
++        main = mainWindow(); // (the biggest DocumentWindow: LYNX's own)
++    return c != nullptr && c != main && c->isVisible() && c->getPeer() != nullptr && dynamic_cast<juce::ResizableWindow*> (c) != nullptr;
++}
++
++std::vector<juce::Component*> secondaryWindows() // back to front
++{
++    std::vector<juce::Component*> out;
++    auto& desktop = juce::Desktop::getInstance();
++    for (int i = 0; i < desktop.getNumComponents(); ++i)
++        if (auto* c = desktop.getComponent (i); isSecondaryWindow (c))
++            out.push_back (c);
++    return out;
++}
++
++lynx::Workspace* workspace() { return dynamic_cast<lynx::Workspace*> (lynx::editorDockArea()); }
++
++// three fingers tapped: the menu, else the window in front, else the focused panel goes away
++void closeFrontWindow()
++{
++    if (juce::PopupMenu::dismissAllActiveMenus())
++        return;
++    if (auto* modal = juce::Component::getCurrentlyModalComponent())
++        if (auto* alert = dynamic_cast<juce::AlertWindow*> (modal))
++        {
++            alert->exitModalState (0);
++            return;
++        }
++    const auto windows = secondaryWindows();
++    if (! windows.empty())
++    {
++        auto* front = windows.back();
++        if (auto* document = dynamic_cast<juce::DocumentWindow*> (front))
++            document->closeButtonPressed();
++        else
++            front->userTriedToCloseWindow();
++        return;
++    }
++    if (auto* ws = workspace())
++    {
++        const auto panel = ws->getFocused();
++        if (ws->isPanelVisible (panel) && ! lynx::Workspace::isBackgroundPanel (panel) && panel != lynx::workspace::Panel::playlist)
++            ws->hide (panel);
++    }
++}
++
++// three fingers swiped: the next window to the front (the secondary windows first, else the panels)
++void switchWindow (int direction)
++{
++    const auto windows = secondaryWindows();
++    if (windows.size() >= 2)
++    {
++        // right: the one at the back comes in front; left: the one right under the front one
++        (direction > 0 ? windows.front() : windows[windows.size() - 2])->toFront (true);
++        return;
++    }
++    if (auto* ws = workspace())
++    {
++        using P = lynx::workspace::Panel;
++        static const P order[] = { P::playlist, P::channelRack, P::pianoRoll, P::mixer };
++        int at = 0;
++        for (int i = 0; i < 4; ++i)
++            if (order[i] == ws->getFocused())
++                at = i;
++        ws->show (order[(at + direction + 4) % 4]);
++    }
++}
++
 +void installTrackpad()
 +{
 +    static bool done = false;
@@ -755,10 +2095,28 @@ index 0000000..54b5421
 +    juce::Timer::callAfterDelay (4000, [] { offerUpdate(); });
 +
 +    static Pointer pointer;
++    // twice a second, while no button is down: every window and panel back on the screen whole (its title bar, its
++    // close button), as the window was made at a desktop size or the zoom changed
++    struct WindowKeeper final : juce::Timer
++    {
++        void timerCallback() override
++        {
++            if (pointer.buttons != 0 || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
++                return;
++            for (auto* w : secondaryWindows()) // (not the main window: it is the whole screen)
++                lynx::fitWindowOnScreen (*w);
++            if (auto* ws = workspace())
++                ws->keepPanelsInside();
++        }
++    };
++    static WindowKeeper windowKeeper;
++    windowKeeper.startTimer (500);
 +    trackpad::Handler h;
 +    h.mouse = [] (float x, float y, int b) { pointer.mouse ({ x, y }, b); };
 +    h.wheel = [] (float x, float y, float dx, float dy) { pointer.wheel ({ x, y }, dx, dy); };
 +    h.magnify = [] (float x, float y, float f) { pointer.magnify ({ x, y }, f); };
++    h.threeTap = [] { closeFrontWindow(); };
++    h.threeSwipe = [] (int direction) { switchWindow (direction); };
 +    trackpad::install (window->getPeer()->getNativeHandle(), std::move (h));
 +}
 +} // namespace
@@ -865,10 +2223,10 @@ index 0000000..523e558
 +} // namespace lynx::ios
 diff --git a/src/platform/IosTrackpad.h b/src/platform/IosTrackpad.h
 new file mode 100644
-index 0000000..8b53f00
+index 0000000..72eefbf
 --- /dev/null
 +++ b/src/platform/IosTrackpad.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,43 @@
 +#pragma once
 +
 +// LYNX for iOS: the touch screen works as a trackpad. A mouse pointer is drawn above LYNX's windows and the finger
@@ -880,6 +2238,8 @@ index 0000000..8b53f00
 +//   two fingers move             scroll (mouse wheel) at the pointer
 +//   two fingers pinch            zoom (magnify gesture) at the pointer
 +//   two-finger tap               right click
++//   three-finger tap             close the window in front (a plugin, a dialog, a panel)
++//   three fingers left / right   the next / previous window to the front
 +//
 +// The pointer's events go to LYNX as mouse events (see IosSupport.cpp, which finds the window under the pointer).
 +
@@ -902,6 +2262,9 @@ index 0000000..8b53f00
 +    std::function<void (float x, float y, float dx, float dy)> wheel;
 +    // pinched by this factor (> 1: apart) at the pointer
 +    std::function<void (float x, float y, float factor)> magnify;
++    // three fingers: a tap (close the front window) and a swipe (+1 right, -1 left: switch windows)
++    std::function<void()> threeTap;
++    std::function<void (int direction)> threeSwipe;
 +};
 +
 +// shows the pointer and takes the touches of the screen of the window whose native view is `uiView` (a UIView*)
@@ -909,14 +2272,15 @@ index 0000000..8b53f00
 +} // namespace lynx::ios::trackpad
 diff --git a/src/platform/IosTrackpad.mm b/src/platform/IosTrackpad.mm
 new file mode 100644
-index 0000000..9ce7447
+index 0000000..80ba0a7
 --- /dev/null
 +++ b/src/platform/IosTrackpad.mm
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,451 @@
 +#include "platform/IosTrackpad.h"
 +
 +#import <UIKit/UIKit.h>
 +
++#include <algorithm>
 +#include <cmath>
 +
 +using lynx::ios::trackpad::Handler;
@@ -946,7 +2310,8 @@ index 0000000..9ce7447
 +    pointing, // one finger moves the pointer
 +    dragging, // tap, then touch again: the left button is down while the finger moves
 +    held,     // the hold's right click was sent; the rest of the touch does nothing
-+    twoFinger // scroll / pinch / two-finger tap, until every finger is up
++    twoFinger, // scroll / pinch / two-finger tap, until every finger is up
++    threeFinger // close / switch windows, until every finger is up
 +};
 +
 +// the pointer: an arrow drawn like the system's, with a dark outline so it shows on every background
@@ -1001,6 +2366,8 @@ index 0000000..9ce7447
 +@property (nonatomic) CGFloat twoStartDistance;
 +@property (nonatomic) CGFloat twoMoved;
 +@property (nonatomic) int twoLock; // 0 undecided, 1 scroll, 2 pinch
++@property (nonatomic) CGPoint threeStart;
++@property (nonatomic) CGPoint threeLast;
 +@property (nonatomic, strong) UIImpactFeedbackGenerator* haptic;
 +@end
 +
@@ -1077,10 +2444,37 @@ index 0000000..9ce7447
 +    *distance = std::fmax (1.0, std::hypot (a.x - b.x, a.y - b.y));
 +}
 +
++- (CGPoint) threeCentre
++{
++    CGPoint c = CGPointZero;
++    const NSUInteger k = std::min<NSUInteger> (3, self.active.count);
++    for (NSUInteger i = 0; i < k; ++i)
++    {
++        const auto p = [self.active[i] locationInView: self];
++        c.x += p.x / k;
++        c.y += p.y / k;
++    }
++    return c;
++}
++
 +- (void) touchesBegan: (NSSet<UITouch*>*) touches withEvent: (UIEvent*) event
 +{
 +    for (UITouch* t in touches)
 +        [self.active addObject: t];
++
++    if (self.active.count >= 3 && self.mode != Mode::dragging && self.mode != Mode::held)
++    {
++        if (self.mode != Mode::threeFinger)
++        {
++            self.holdToken++;
++            self.mode = Mode::threeFinger;
++            self.beganAt = event.timestamp;
++            self.threeStart = self.threeLast = [self threeCentre];
++        }
++        return;
++    }
++    if (self.mode == Mode::threeFinger)
++        return;
 +
 +    if (self.active.count >= 2)
 +    {
@@ -1133,6 +2527,12 @@ index 0000000..9ce7447
 +
 +- (void) touchesMoved: (NSSet<UITouch*>*) touches withEvent: (UIEvent*) event
 +{
++    if (self.mode == Mode::threeFinger)
++    {
++        if (self.active.count >= 3)
++            self.threeLast = [self threeCentre];
++        return;
++    }
 +    if (self.mode == Mode::twoFinger)
 +    {
 +        if (self.active.count < 2)
@@ -1193,6 +2593,29 @@ index 0000000..9ce7447
 +
 +    switch (self.mode)
 +    {
++        case Mode::threeFinger:
++        {
++            if (self.active.count > 0)
++                return;
++            const auto dx = self.threeLast.x - self.threeStart.x, dy = self.threeLast.y - self.threeStart.y;
++            if (! cancelled)
++            {
++                if (std::fabs (dx) > 60.0 && std::fabs (dx) > std::fabs (dy))
++                {
++                    [self.haptic impactOccurred];
++                    if (handler().threeSwipe)
++                        handler().threeSwipe (dx > 0 ? 1 : -1);
++                }
++                else if (std::hypot (dx, dy) < 30.0 && duration < 0.5)
++                {
++                    [self.haptic impactOccurred];
++                    if (handler().threeTap)
++                        handler().threeTap();
++                }
++            }
++            break;
++        }
++
 +        case Mode::twoFinger:
 +            if (self.active.count > 0)
 +                return;
@@ -1942,6 +3365,18 @@ index 3d9fe94..2731e3d 100644
          resized();
      }
      const uitrace::Scope trace ("MainComponent timer", false);
+diff --git a/src/ui/MixerComponent.cpp b/src/ui/MixerComponent.cpp
+index 2c91b76..02ca1fb 100644
+--- a/src/ui/MixerComponent.cpp
++++ b/src/ui/MixerComponent.cpp
+@@ -6080,6 +6080,7 @@ const EffectKind allEffects[] = { EffectKind::eq,     EffectKind::parametricEq,
+                                       EffectKind::pitchShift, EffectKind::freqShift, EffectKind::lofi, EffectKind::effector, EffectKind::crossover, EffectKind::frequencySplitter, EffectKind::autoPan, EffectKind::vocoder, EffectKind::pitchCorrect,
+                                       EffectKind::ridgeStrip, EffectKind::glowLeveler, EffectKind::hushDeEsser, EffectKind::aether, EffectKind::ember, EffectKind::kilnChannel, EffectKind::fretChannel, EffectKind::shellChannel, EffectKind::strikeShaper, EffectKind::anvilBus, EffectKind::corrode, EffectKind::soundboard, EffectKind::platter, EffectKind::timeprism, EffectKind::harmonia, EffectKind::diptych, // LYNX's mixing suite
+                                       EffectKind::lynxTune, // LYNX's own pitch corrector
++                                      EffectKind::acidSquelch, EffectKind::spoolEcho, EffectKind::springTank, EffectKind::rumbleForge, EffectKind::gritSampler, EffectKind::valveHeat, EffectKind::phaseFour, EffectKind::clubClip, EffectKind::stepGate, EffectKind::kickPump, // LYNX Techno (core/TechnoSuite.h)
+                                       EffectKind::epochVerb, EffectKind::atrium, EffectKind::foilPlate, EffectKind::nebula, EffectKind::halo, EffectKind::horizon, // LYNX's reverbs
+                                       EffectKind::echoform, EffectKind::spiralEcho, EffectKind::orbit, EffectKind::latticeMod, // LYNX's delay / modulation suite
+                                       EffectKind::crestCompressor, EffectKind::prismMultiband, EffectKind::sentryGate, // LYNX's dynamics suite
 diff --git a/src/ui/Onboarding.cpp b/src/ui/Onboarding.cpp
 index 307a225..4638a12 100644
 --- a/src/ui/Onboarding.cpp
@@ -2001,6 +3436,38 @@ index 05d74aa..f0ba843 100644
  
      JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PlaylistComponent)
  };
+diff --git a/src/ui/PluginSkin.cpp b/src/ui/PluginSkin.cpp
+index dab8c7f..969c85f 100644
+--- a/src/ui/PluginSkin.cpp
++++ b/src/ui/PluginSkin.cpp
+@@ -43,16 +43,19 @@ juce::Colour accentFor (EffectKind kind)
+         case EffectKind::epochVerb: case EffectKind::atrium: case EffectKind::foilPlate: case EffectKind::nebula: case EffectKind::halo:
+         case EffectKind::horizon:
+         case EffectKind::pocketReverbClassic: case EffectKind::pocketReverb2: case EffectKind::pocketReverb: // round 190dw
++        case EffectKind::springTank: case EffectKind::rumbleForge: // LYNX Techno
+             return colour::violet;
+         case EffectKind::delay: case EffectKind::fruityDelay2: case EffectKind::fruityDelay3: case EffectKind::fruityDelayBank: case EffectKind::pocketTranceDelay: case EffectKind::pocketTapeDelay: case EffectKind::pocketTapeStop:
+         case EffectKind::multibandDelay: case EffectKind::echoform: case EffectKind::spiralEcho: case EffectKind::geminiDoubler:
+         case EffectKind::newtime:
++        case EffectKind::spoolEcho: // LYNX Techno
+             return colour::azure;
+         case EffectKind::chorus: case EffectKind::fruityChorus: case EffectKind::hyperChorus: case EffectKind::vintageChorus:
+         case EffectKind::fruityFlanger: case EffectKind::fruityFlangus: case EffectKind::fruityPhaser: case EffectKind::vintagePhaser:
+         case EffectKind::orbit: case EffectKind::latticeMod: case EffectKind::autoPan: case EffectKind::fruityPanOMatic:
+         case EffectKind::effector: case EffectKind::pocketMultiFx: case EffectKind::pocketWowFlutter: case EffectKind::pocketPhaser: case EffectKind::pocketFlanger: case EffectKind::pocketTremolo: case EffectKind::pocketChorus: case EffectKind::freqShift: case EffectKind::grossBeat: case EffectKind::volumeGate: case EffectKind::rhythmGain:
+         case EffectKind::diptych: // round 190vk
++        case EffectKind::phaseFour: case EffectKind::stepGate: case EffectKind::kickPump: // LYNX Techno
+             return colour::teal;
+         case EffectKind::compressor: case EffectKind::limiter: case EffectKind::fruityLimiter: case EffectKind::fruityCompressor:
+         case EffectKind::fruityMultiband: case EffectKind::crestCompressor: case EffectKind::prismMultiband: case EffectKind::sentryGate:
+@@ -64,6 +67,7 @@ juce::Colour accentFor (EffectKind kind)
+         case EffectKind::distortion: case EffectKind::fruityBloodOverdrive: case EffectKind::fruityFastDist: case EffectKind::ember: case EffectKind::kilnChannel: case EffectKind::fretChannel:
+         case EffectKind::hardcore: case EffectKind::distructor: case EffectKind::fruityWaveShaper: case EffectKind::fruitySoftClipper:
+         case EffectKind::lofi: case EffectKind::squeeze: case EffectKind::pocketDistortion: case EffectKind::pocketWaveshaper:
++        case EffectKind::acidSquelch: case EffectKind::gritSampler: case EffectKind::valveHeat: case EffectKind::clubClip: // LYNX Techno
+             return colour::ember;
+         case EffectKind::lynxTune: case EffectKind::pitchCorrect: case EffectKind::pitchShift: case EffectKind::flPitchShifter:
+         case EffectKind::vocoder: case EffectKind::vocodex: case EffectKind::quellDenoiser: case EffectKind::aether: case EffectKind::newtone: case EffectKind::edison:
 diff --git a/src/ui/QuickPick.cpp b/src/ui/QuickPick.cpp
 index 5aeda42..3031839 100644
 --- a/src/ui/QuickPick.cpp
@@ -2039,6 +3506,47 @@ index 5aeda42..3031839 100644
              const auto flEngine = natives::effectEngine (kind) != nullptr;
              out.push_back ({ std::string ("lynx:fx:") + effectInfo (kind).name, addableEffectName (kind),
                               flEngine ? tr ("built-in FL engine") : tr ("built-in"), flEngine ? 1 : 0,
+diff --git a/src/ui/Splash.cpp b/src/ui/Splash.cpp
+index 62df023..367a3fd 100644
+--- a/src/ui/Splash.cpp
++++ b/src/ui/Splash.cpp
+@@ -120,7 +120,14 @@ SplashScreen::~SplashScreen()
+ void SplashScreen::showOnDesktop()
+ {
+     if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
++    {
++       #if JUCE_IOS
++        // (iOS: a window of the whole screen, the card drawn in its middle, clear of the Dynamic Island)
++        setBounds (display->totalArea);
++       #else
+         setCentrePosition (display->userArea.getCentre());
++       #endif
++    }
+ 
+     addToDesktop (0); // no title bar, no taskbar entry
+     setAlwaysOnTop (true);
+@@ -211,7 +218,21 @@ void SplashScreen::paint (juce::Graphics& g)
+     frame.subtitle = tr ("Digital audio workstation");
+     frame.version = tr ("Version {0}", { JUCE_APPLICATION_VERSION_STRING });
+     frame.logo = &logoMark;
++   #if JUCE_IOS
++    {
++        g.fillAll (juce::Colour (0xff0d0d10));
++        auto room = getLocalBounds().toFloat();
++        if (const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
++            room = display->safeAreaInsets.subtractedFrom (display->totalArea).toFloat().translated ((float) -getScreenX(), (float) -getScreenY());
++        const auto scale = juce::jmin (1.0f, room.getWidth() * 0.9f / (float) width, room.getHeight() * 0.9f / (float) height);
++        const juce::Graphics::ScopedSaveState save (g);
++        g.addTransform (juce::AffineTransform::scale (scale).translated (room.getCentreX() - (float) width * scale * 0.5f,
++                                                                       room.getCentreY() - (float) height * scale * 0.5f));
++        drawSplashFrame (g, frame);
++    }
++   #else
+     drawSplashFrame (g, frame);
++   #endif
+ 
+     if (auto first = std::exchange (onFirstFrame, nullptr))
+     {
 diff --git a/src/ui/TouchInput.cpp b/src/ui/TouchInput.cpp
 index 0c0916c..a5d7daa 100644
 --- a/src/ui/TouchInput.cpp
@@ -2252,6 +3760,56 @@ index b8f8b24..22d3510 100644
          glBindFramebuffer (GL_FRAMEBUFFER, context->getFrameBufferID());
          const auto stride = (std::size_t) w * 4;
          for (int y = 0; y < h; ++y) // GL's first row is the bottom one
+diff --git a/src/ui/Workspace.cpp b/src/ui/Workspace.cpp
+index e3c10c8..40b74c7 100644
+--- a/src/ui/Workspace.cpp
++++ b/src/ui/Workspace.cpp
+@@ -1889,6 +1889,31 @@ void Workspace::resetLayout()
+         onDefaultLayout();
+ }
+ 
++int Workspace::keepPanelsInside()
++{
++    if (! layoutReady || getWidth() < 100 || getHeight() < 100)
++        return 0;
++    int changed = 0;
++    for (int i = 0; i < workspace::panelCount; ++i)
++    {
++        const auto panel = (Panel) i;
++        auto& p = layout[panel];
++        if (! p.visible || p.maximised || p.detached || isBrowserDockedPanel (panel))
++            continue;
++        auto r = p.bounds;
++        const auto w = juce::jmin (r.w, getWidth()), h = juce::jmin (r.h, getHeight());
++        const auto x = juce::jlimit (0, getWidth() - w, r.x), y = juce::jlimit (0, getHeight() - h, r.y);
++        if (r.x != x || r.y != y || r.w != w || r.h != h)
++        {
++            p.bounds = { x, y, w, h };
++            ++changed;
++        }
++    }
++    if (changed > 0)
++        applyLayout();
++    return changed;
++}
++
+ int Workspace::bringBackOffscreen()
+ {
+     const auto moved = layout.bringBackOffscreen();
+diff --git a/src/ui/Workspace.h b/src/ui/Workspace.h
+index 398228a..6d61fc4 100644
+--- a/src/ui/Workspace.h
++++ b/src/ui/Workspace.h
+@@ -72,6 +72,9 @@ public:
+     // Layouts
+     void resetLayout();
+     int bringBackOffscreen();
++    // LYNX for iOS: every floating panel wholly inside the desktop (smaller where it is bigger, moved where it sticks out),
++    // so its title bar and close button can always be reached; returns how many changed
++    int keepPanelsInside();
+     juce::String getLayoutText() const;
+     bool applyLayoutText (const juce::String& text); // false if unreadable
+     static juce::File layoutsFolder();
 diff --git a/third_party/ysfx/thirdparty/WDL/source/WDL/eel2/nseel-compiler.c b/third_party/ysfx/thirdparty/WDL/source/WDL/eel2/nseel-compiler.c
 index 5dee9a7..a57ccf4 100644
 --- a/third_party/ysfx/thirdparty/WDL/source/WDL/eel2/nseel-compiler.c

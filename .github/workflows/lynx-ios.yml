@@ -164,6 +164,12 @@ jobs:
                         '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lynx_api","arguments":{"op":"status"}}}'; do
               curl -s -m 20 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$body" "$url" | head -c 1500; echo
             done
+            echo "=== LYNX Techno effects in the catalog"
+            curl -s -m 30 -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lynx_api","arguments":{"op":"effect.catalog","args":{"limit":500}}}}' "$url" > out/catalog.json || true
+            for name in "Acid Squelch" "Spool Echo" "Spring Tank" "Rumble Forge" "Grit Sampler" "Valve Heat" "Phase Four" "Club Clip" "Step Gate" "Kick Pump"; do
+              if grep -q "$name" out/catalog.json; then echo "found: $name"; else echo "MISSING: $name"; fi
+            done
+            head -c 600 out/catalog.json; echo
           else
             echo "(no mcp.txt)"
           fi
