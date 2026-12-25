@@ -3346,10 +3346,10 @@ index 0000000..523e558
 +} // namespace lynx::ios
 diff --git a/src/platform/IosTrackpad.h b/src/platform/IosTrackpad.h
 new file mode 100644
-index 0000000..72eefbf
+index 0000000..6d72cd6
 --- /dev/null
 +++ b/src/platform/IosTrackpad.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,47 @@
 +#pragma once
 +
 +// LYNX for iOS: the touch screen works as a trackpad. A mouse pointer is drawn above LYNX's windows and the finger
@@ -3363,6 +3363,10 @@ index 0000000..72eefbf
 +//   two-finger tap               right click
 +//   three-finger tap             close the window in front (a plugin, a dialog, a panel)
 +//   three fingers left / right   the next / previous window to the front
++//   three fingers held (0.6 s)   switches to direct touch and back (kept after a restart)
++//
++// Direct touch: the finger is the pointer. Touch a knob, a fader or a plugin's control and drag it; a tap clicks where
++// it touches. Two fingers still scroll / zoom / right click where they are, three fingers still close / switch windows.
 +//
 +// The pointer's events go to LYNX as mouse events (see IosSupport.cpp, which finds the window under the pointer).
 +
@@ -3395,10 +3399,10 @@ index 0000000..72eefbf
 +} // namespace lynx::ios::trackpad
 diff --git a/src/platform/IosTrackpad.mm b/src/platform/IosTrackpad.mm
 new file mode 100644
-index 0000000..80ba0a7
+index 0000000..e782686
 --- /dev/null
 +++ b/src/platform/IosTrackpad.mm
-@@ -0,0 +1,451 @@
+@@ -0,0 +1,566 @@
 +#include "platform/IosTrackpad.h"
 +
 +#import <UIKit/UIKit.h>
@@ -3434,8 +3438,13 @@ index 0000000..80ba0a7
 +    dragging, // tap, then touch again: the left button is down while the finger moves
 +    held,     // the hold's right click was sent; the rest of the touch does nothing
 +    twoFinger, // scroll / pinch / two-finger tap, until every finger is up
-+    threeFinger // close / switch windows, until every finger is up
++    threeFinger, // close / switch windows, until every finger is up
++    direct      // direct touch: the finger is the pointer, its left button down while it touches
 +};
++
++constexpr NSTimeInterval pressDelay = 0.07;      // direct touch: the press waits this long for a second finger
++constexpr NSTimeInterval switchHold = 0.6;       // three fingers held still this long: trackpad <-> direct touch
++NSString* const directKey = @"LynxDirectTouch";
 +
 +// the pointer: an arrow drawn like the system's, with a dark outline so it shows on every background
 +@interface LynxPointerView : UIView
@@ -3492,6 +3501,10 @@ index 0000000..80ba0a7
 +@property (nonatomic) CGPoint threeStart;
 +@property (nonatomic) CGPoint threeLast;
 +@property (nonatomic, strong) UIImpactFeedbackGenerator* haptic;
++@property (nonatomic) BOOL directTouch; // the finger touches where it is (knobs, plugins) instead of moving the pointer
++@property (nonatomic) NSUInteger pressToken;
++@property (nonatomic) BOOL pressed;
++@property (nonatomic, strong) UILabel* toast;
 +@end
 +
 +@implementation LynxTrackpadView
@@ -3506,8 +3519,56 @@ index 0000000..80ba0a7
 +    [self addSubview: _pointer];
 +    _cursor = CGPointMake (CGRectGetMidX (frame), CGRectGetMidY (frame));
 +    _haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle: UIImpactFeedbackStyleLight];
++    _toast = [[UILabel alloc] init];
++    _toast.textColor = UIColor.whiteColor;
++    _toast.backgroundColor = [UIColor colorWithWhite: 0.1 alpha: 0.85];
++    _toast.font = [UIFont systemFontOfSize: 13 weight: UIFontWeightSemibold];
++    _toast.textAlignment = NSTextAlignmentCenter;
++    _toast.layer.cornerRadius = 8;
++    _toast.layer.masksToBounds = YES;
++    _toast.alpha = 0;
++    _toast.userInteractionEnabled = NO;
++    [self addSubview: _toast];
++    _directTouch = [NSUserDefaults.standardUserDefaults boolForKey: directKey];
++    _pointer.hidden = _directTouch;
 +    [self placePointer];
 +    return self;
++}
++
++// three fingers held still: switches between the trackpad and direct touch, with a short note on the screen
++- (void) toggleDirectTouch
++{
++    [self releaseButtons];
++    self.directTouch = ! self.directTouch;
++    [NSUserDefaults.standardUserDefaults setBool: self.directTouch forKey: directKey];
++    self.pointer.hidden = self.directTouch;
++    [self.haptic impactOccurred];
++    self.toast.text = self.directTouch ? @"  Direkt-Touch  " : @"  Touch-Maus  ";
++    [self.toast sizeToFit];
++    const auto b = self.bounds;
++    const auto size = CGSizeMake (self.toast.bounds.size.width + 16, 32);
++    self.toast.frame = CGRectMake (CGRectGetMidX (b) - size.width * 0.5, CGRectGetMinY (b) + 24, size.width, size.height);
++    [self.toast.layer removeAllAnimations];
++    self.toast.alpha = 1;
++    [UIView animateWithDuration: 0.4 delay: 1.2 options: UIViewAnimationOptionBeginFromCurrentState
++                     animations: ^{ self.toast.alpha = 0; } completion: nil];
++}
++
++// direct touch: the pointer jumps to the finger (no press yet)
++- (void) touchAt: (CGPoint) p
++{
++    self.cursor = p;
++    [self moveCursorBy: CGPointZero];
++    [self send];
++}
++
++- (void) directPress
++{
++    if (self.pressed)
++        return;
++    self.pressed = YES;
++    self.pressToken++;
++    [self press: buttons::left];
 +}
 +
 +- (void) layoutSubviews
@@ -3535,6 +3596,7 @@ index 0000000..80ba0a7
 +
 +- (void) releaseButtons
 +{
++    self.pressed = NO;
 +    if (self.down == 0)
 +        return;
 +    self.down = 0;
@@ -3587,6 +3649,11 @@ index 0000000..80ba0a7
 +
 +    if (self.active.count >= 3 && self.mode != Mode::dragging && self.mode != Mode::held)
 +    {
++        if (self.mode == Mode::direct || self.mode == Mode::twoFinger)
++        {
++            self.pressToken++;
++            [self releaseButtons];
++        }
 +        if (self.mode != Mode::threeFinger)
 +        {
 +            self.holdToken++;
@@ -3603,6 +3670,13 @@ index 0000000..80ba0a7
 +    {
 +        if (self.mode == Mode::dragging || self.mode == Mode::held)
 +            return; // (a finger resting during a drag changes nothing)
++        if (self.mode == Mode::direct)
++        {
++            if (self.pressed && self.moved >= still)
++                return; // (a knob turned by one finger: a second one resting changes nothing)
++            self.pressToken++; // (the first finger's press, if not sent yet, is not sent)
++            [self releaseButtons];
++        }
 +        if (self.mode != Mode::twoFinger)
 +        {
 +            self.holdToken++;
@@ -3616,12 +3690,31 @@ index 0000000..80ba0a7
 +            self.twoCentre = c;
 +            self.twoDistance = d;
 +            self.twoStartDistance = d;
++            if (self.directTouch) // (scroll, zoom and the right click where the fingers are)
++                [self touchAt: c];
 +        }
 +        return;
 +    }
 +
 +    if (self.mode != Mode::idle)
 +        return;
++
++    if (self.directTouch)
++    {
++        self.mode = Mode::direct;
++        self.last = [self.active[0] locationInView: self];
++        self.moved = 0;
++        self.beganAt = event.timestamp;
++        [self touchAt: self.last];
++        const auto token = ++self.pressToken;
++        __weak LynxTrackpadView* weakSelf = self;
++        dispatch_after (dispatch_time (DISPATCH_TIME_NOW, (int64_t) (pressDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
++            LynxTrackpadView* me = weakSelf;
++            if (me != nil && me.pressToken == token && me.mode == Mode::direct)
++                [me directPress];
++        });
++        return;
++    }
 +    self.last = [self.active[0] locationInView: self];
 +    self.moved = 0;
 +    self.beganAt = event.timestamp;
@@ -3682,6 +3775,21 @@ index 0000000..80ba0a7
 +        return;
 +    }
 +
++    if (self.mode == Mode::direct)
++    {
++        if (self.active.count == 0 || ! [touches containsObject: self.active[0]])
++            return;
++        const auto p = [self.active[0] locationInView: self];
++        self.moved += std::hypot (p.x - self.last.x, p.y - self.last.y);
++        self.last = p;
++        if (self.moved >= 3.0)
++            [self directPress]; // (pressed where the finger is, then dragged; a jitter waits for the press delay)
++        self.cursor = p;
++        [self moveCursorBy: CGPointZero];
++        [self send];
++        return;
++    }
++
 +    if (self.mode != Mode::pointing && self.mode != Mode::dragging)
 +        return;
 +    if (self.active.count == 0 || ! [touches containsObject: self.active[0]])
@@ -3729,6 +3837,8 @@ index 0000000..80ba0a7
 +                    if (handler().threeSwipe)
 +                        handler().threeSwipe (dx > 0 ? 1 : -1);
 +                }
++                else if (std::hypot (dx, dy) < 30.0 && duration >= switchHold)
++                    [self toggleDirectTouch];
 +                else if (std::hypot (dx, dy) < 30.0 && duration < 0.5)
 +                {
 +                    [self.haptic impactOccurred];
@@ -3781,10 +3891,19 @@ index 0000000..80ba0a7
 +                return;
 +            break;
 +
++        case Mode::direct:
++            if (! wasPrimary)
++                return;
++            if (! cancelled)
++                [self directPress]; // (a quick tap: pressed now, so that it clicks)
++            self.pressToken++;
++            [self releaseButtons];
++            break;
++
 +        case Mode::idle:
 +            break;
 +    }
-+    if (self.active.count == 0 || self.mode == Mode::pointing || self.mode == Mode::dragging)
++    if (self.active.count == 0 || self.mode == Mode::pointing || self.mode == Mode::dragging || self.mode == Mode::direct)
 +    {
 +        [self.active removeAllObjects];
 +        self.mode = Mode::idle;

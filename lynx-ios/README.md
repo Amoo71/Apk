@@ -50,6 +50,9 @@ Der Bildschirm ist ein Trackpad: Der Finger bewegt einen Mauszeiger, statt dort 
 - Mit drei Fingern tippen → vorderstes Fenster schließen (Plugin, Dialog, Menü, Panel)
 - Drei Finger nach links/rechts wischen → zum nächsten Fenster wechseln (ohne Zusatzfenster: Playlist, Rack,
   Piano Roll, Mixer)
+- Drei Finger 0,6 s still halten → Direkt-Touch an/aus: Der Finger ist dann selbst die Maus (Regler, Fader und
+  Plugins direkt anfassen und ziehen, Tippen klickt dort). Zwei und drei Finger funktionieren weiter wie oben.
+  Die Einstellung bleibt nach einem Neustart erhalten.
 
 Alle Fenster und Panels werden automatisch ganz im Bildschirm gehalten, damit Titelleiste und Schließen-Knopf
 immer erreichbar sind.
