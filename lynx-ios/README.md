@@ -20,6 +20,18 @@ deren Name ein Wort enthält, das mit dem Dateinamen beginnt (die Endung zählt 
 Standardmäßig liegt dort `Alle.txt`: damit sind **alle** eingebauten Plugins sichtbar. Wer nur eine Auswahl will,
 löscht `Alle.txt` und legt Dateien wie oben an. Änderungen gelten beim nächsten Öffnen eines Plugin-Menüs.
 
+## LYNX Tekk Synths (20 eigene Groovebox-Synths)
+
+Im Kanal-Rack unter Hinzufügen: *Hoover Storm*, *Tekk Hammer*, *Dark Drone*, *Metal FM*, *Ring Siren*, *Sync Lead*,
+*Fold Bass*, *Lo-Fi Lead*, *Rubber Bass*, *Noise Forge*, *Psy Roller*, *Hardcore Saw*, *Minimal Pluck*, *Abyss Pad*,
+*Formant Vox*, *Dub Chord*, *Chip Pulse*, *Wobble Bass*, *Laser Zap* und *Rave Organ*. Eigene Designs im Stil der
+Grooveboxen (kein Nachbau eines Geräts). Alle haben dieselben 30 Knöpfe (Character, Unison, Sub, Noise, Multimode-
+Filter, zwei Hüllkurven, Pitch-Hüllkurve, tempo-synchroner LFO, Drive, Bit Crush, Glide, Accent, Poly/Mono/Legato).
+
+Jeder Tekk-Synth und jeder LYNX-Techno-Synth hat 28 fertige Presets (zusammen 725): Bässe (Rolling Tekk, Offbeat Pump,
+Dark Rumble, Acid Squelch, Sub Weight, Hard Distort, Kick Bass …) und Melodie-Sounds (Rave Lead, Pluck Hook, Dark
+Pad, Stab Hit, Glass Arp, Tekk Bell, Screamer …). Mit den Pfeilen im Kanal-Fenster durchblättern und bearbeiten.
+
 ## LYNX Techno Synths (5 eigene Instrumente)
 
 Im Kanal-Rack unter Hinzufügen (LYNX): *Acid Line* (Acid-Bass: Saw/Square, resonanter Filter, Env Mod, Accent bei
