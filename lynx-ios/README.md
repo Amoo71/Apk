@@ -20,6 +20,17 @@ deren Name ein Wort enthält, das mit dem Dateinamen beginnt (die Endung zählt 
 Standardmäßig liegt dort `Alle.txt`: damit sind **alle** eingebauten Plugins sichtbar. Wer nur eine Auswahl will,
 löscht `Alle.txt` und legt Dateien wie oben an. Änderungen gelten beim nächsten Öffnen eines Plugin-Menüs.
 
+## Live-Modus (Groovebox im Vollbild)
+
+Mit **vier Fingern tippen** (oder im Kanal-Fenster eines Tekk-/Techno-Synths auf **LIVE**) öffnet sich der Synth im
+Vollbild: Synth und Preset wählen, 128 fertige Basslines und 96 Melodien (BASS / MELODY umschalten, mit den Pfeilen
+durchblättern), Tonart und Skala, Tempo (tippen oder ziehen) und Play/Stop. Der 16-Step-Sequencer: Step antippen
+schaltet ihn an/aus, hoch/runter ziehen ändert die Tonhöhe; ACCENT, SLIDE und OCT schalten den Bearbeitungsmodus um,
+RANDOM würfelt eine neue Linie, CLEAR leert, OCT +/- verschiebt alles eine Oktave. Die großen Regler zeigen auf der
+ersten Seite die wichtigsten Knöpfe, auf den weiteren Seiten alle (Seite antippen). Die 16 Pads spielen in der Skala.
+Alles landet sofort im Projekt: als Pattern „LIVE <Kanal>“ und als Klang des Kanals. Schließen mit X oder wieder
+vier Fingern.
+
 ## LYNX Tekk Synths (20 eigene Groovebox-Synths)
 
 Im Kanal-Rack unter Hinzufügen: *Hoover Storm*, *Tekk Hammer*, *Dark Drone*, *Metal FM*, *Ring Siren*, *Sync Lead*,

@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 2a67883..581bd1a 100644
+index 2a67883..fb73c41 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -5,6 +5,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
@@ -16,17 +16,18 @@ index 2a67883..581bd1a 100644
  # The release stage (round 190vr): 0.1.34 is the first beta ("LYNX SHARE 0.1.34 beta", tag v0.1.34-beta). The app's
  # own version stays the bare number above (savedBy stamps, crash reports, the update check, live sessions); the stage
  # names the release tag, the package files (LYNX-<version>-<stage>-...) and the site's Updates anchor (#v<version>-<stage>).
-@@ -284,6 +291,9 @@ add_library(lynx_core STATIC
+@@ -284,6 +291,10 @@ add_library(lynx_core STATIC
      src/core/NewtoneFx.cpp
      src/core/EdisonFx.cpp
      src/core/MixSuite.cpp
 +    src/core/TechnoSuite.cpp # LYNX Techno (LYNX for iOS)
 +    src/core/TechnoSynths.cpp # LYNX Techno synths (LYNX for iOS)
 +    src/core/TekkSynths.cpp # LYNX Tekk synths (LYNX for iOS)
++    src/core/TekkPatterns.cpp # LYNX Tekk patterns (LYNX for iOS)
      src/core/EmberClassic.cpp
      src/core/VoxStrip.cpp
      src/core/RhythmPan.cpp
-@@ -613,6 +623,21 @@ if(LYNX_BUILD_APP)
+@@ -613,6 +624,21 @@ if(LYNX_BUILD_APP)
          lynx_patch_juce("${juce_SOURCE_DIR}")
      endif()
  
@@ -48,7 +49,7 @@ index 2a67883..581bd1a 100644
      juce_add_gui_app(LYNX
          PRODUCT_NAME "LYNX"
          COMPANY_NAME "Ka1-S"
-@@ -627,10 +652,12 @@ if(LYNX_BUILD_APP)
+@@ -627,10 +653,12 @@ if(LYNX_BUILD_APP)
          MICROPHONE_PERMISSION_TEXT "LYNX SHARE records audio from your microphone or audio interface when you arm a track and press Record."
          DOCUMENT_EXTENSIONS lynx flp mid
          HARDENED_RUNTIME_ENABLED FALSE
@@ -62,7 +63,15 @@ index 2a67883..581bd1a 100644
          src/platform/FileTypes.cpp
          src/platform/CrashGuard.cpp
          src/platform/Paths.cpp
-@@ -926,9 +953,9 @@ if(LYNX_BUILD_APP)
+@@ -732,6 +760,7 @@ if(LYNX_BUILD_APP)
+         src/ui/GeneratorPresetMenu.cpp
+         src/ui/ProjectLoading.cpp
+         src/ui/WindowOwner.cpp
++        src/ui/LiveMode.cpp # LYNX Live mode (LYNX for iOS)
+         src/ui/PluginKeysTest.cpp
+         src/ui/ZOrder191Test.cpp
+         src/ui/ParametricEqEditor.cpp
+@@ -926,9 +955,9 @@ if(LYNX_BUILD_APP)
      target_compile_definitions(LYNX PRIVATE
          JUCE_WEB_BROWSER=0
          JUCE_USE_CURL=0
@@ -74,7 +83,7 @@ index 2a67883..581bd1a 100644
          # MP3 is read by LYNX (src/engine/Mp3Format, minimp3; round 157b), not by JUCE's MP3AudioFormat
          JUCE_USE_MP3AUDIOFORMAT=0
          JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LYNX,JUCE_PRODUCT_NAME>"
-@@ -943,6 +970,28 @@ if(LYNX_BUILD_APP)
+@@ -943,6 +972,28 @@ if(LYNX_BUILD_APP)
          target_link_libraries(LYNX PRIVATE ws2_32 iphlpapi) # Ableton Link's sockets and network interfaces (round 190gl)
          # the system's video decoder (round 174d) and AAC encoder (M4A export, engine/AacEncoderWindows.cpp)
          target_link_libraries(LYNX PRIVATE mfplat mfreadwrite mfuuid propsys)
@@ -103,7 +112,7 @@ index 2a67883..581bd1a 100644
      elseif(APPLE)
          target_compile_definitions(LYNX PRIVATE JUCE_PLUGINHOST_AU=1)
          # the system's video decoder (round 174d, ui/VideoMediaMac.mm; manual retain / release)
-@@ -1005,7 +1054,7 @@ if(LYNX_BUILD_APP)
+@@ -1005,7 +1056,7 @@ if(LYNX_BUILD_APP)
      # LTO for the shipped app; the Tests workflow builds without it (round speed185a: the LTO link was 7 of the 8.5
      # minutes of a cached CI App build). -DLYNX_LTO=OFF
      option(LYNX_LTO "Link the app with link-time optimisation" ON)
@@ -2706,6 +2715,248 @@ index 0000000..5c0b688
 +Table tekkModelTable();
 +} // namespace modelparams
 +} // namespace lynx
+diff --git a/src/core/TekkPatterns.cpp b/src/core/TekkPatterns.cpp
+new file mode 100644
+index 0000000..e1b6dff
+--- /dev/null
++++ b/src/core/TekkPatterns.cpp
+@@ -0,0 +1,176 @@
++#include "core/TekkPatterns.h"
++
++#include <algorithm>
++#include <cmath>
++
++namespace lynx::tekkpat
++{
++namespace
++{
++// a rhythm: one character a step. '.' rest, 'x' note, 'A' accent, 'S' slide into the next, 'B' accent + slide
++struct Rhythm
++{
++    const char* name;
++    const char* steps;
++};
++
++// a contour: the degrees the rhythm's notes take in turn (repeated)
++struct Contour
++{
++    const char* name;
++    std::vector<int> degrees;
++};
++
++const Rhythm bassRhythms[] = {
++    { "Rolling", ".xxx.xxx.xxx.xxx" }, { "Offbeat", "..A...A...A...A." }, { "Gallop", "..xx..xx..xx..xS" },
++    { "Tekk 16th", "AxxxAxxxAxxxAxxx" }, { "Acid Run", "AxSx.xAxSxx.AxSx" }, { "Syncope", "x..x..x..x..x.x." },
++    { "Pump", ".xAx.xAx.xAx.xAx" },    { "Bounce", "x.x.Ax.xx.x.Ax.x" },  { "Broken", "x..Ax.x..x.Ax..x" },
++    { "Minimal", "..x.....x.x....." }, { "Drive", "x.x.x.x.x.x.x.x." },   { "Stutter", "xxx.xxx.xx.xxx.x" },
++    { "Hard Tekk", "AxxAxxAxAxxAxxAx" }, { "Slide Line", "SSx.SSx.SSx.SxSx" }, { "Half Time", "x.......x...x..." },
++    { "Triplet Feel", "x..x..x..x..x..x" },
++};
++const Contour bassContours[] = {
++    { "Root", { 0 } },
++    { "Octave", { 0, 0, 7, 0 } },
++    { "Fifth", { 0, 0, 4, 0 } },
++    { "Walk", { 0, 2, 0, 4, 0, 2, 6, 0 } },
++    { "Down", { 0, -1, -2, -3 } },
++    { "Dark Hit", { 0, 1, 0, 0 } },
++    { "Jump", { 0, 7, 0, 7 } },
++    { "Steps", { 0, 0, -2, 0, 3, 0, -2, 0 } },
++};
++const Rhythm melodyRhythms[] = {
++    { "Arp", "xxxxxxxxxxxxxxxx" },   { "Hook", "x..x..x...x.x..." },     { "Stab", "A.....A...A....." },
++    { "Call", "x.x.xx....x.x.x." },  { "Lead", "x...S...x...x.x." },     { "Offbeat Stab", "..A...A...A..A.." },
++    { "Rave", "x.xx.xx.x.xx.x.x" },  { "Sparse", "x.......x...S..." },   { "Sequence", "xx.xx.xx.xx.xx.x" },
++    { "Bells", "x..x..x..x..x..." }, { "Rush", "xxxx.xxx.xxx.xxx" },     { "Answer", "....x.x.....x.xA" },
++};
++const Contour melodyContours[] = {
++    { "Rise", { 0, 2, 4, 7 } },
++    { "Fall", { 7, 4, 2, 0 } },
++    { "Pendulum", { 0, 4, 2, 4 } },
++    { "Minor Hook", { 0, 2, 3, 4, 3, 2 } },
++    { "Dark Arp", { 0, 2, 4, 6, 4, 2 } },
++    { "Octaves", { 0, 7, 0, 9 } },
++    { "Tension", { 0, 1, 0, 4, 3, 1 } },
++    { "Climb", { 0, 1, 2, 3, 4, 5, 6, 7 } },
++};
++
++Phrase make (const Rhythm& r, const Contour& c, const char* category)
++{
++    Phrase p;
++    p.name = std::string (r.name) + " " + c.name;
++    p.category = category;
++    std::size_t n = 0;
++    for (int i = 0; i < steps; ++i)
++    {
++        const auto ch = r.steps[i];
++        auto& s = p.step[(std::size_t) i];
++        if (ch == '.')
++            continue;
++        s.on = true;
++        s.degree = c.degrees[n++ % c.degrees.size()];
++        s.accent = ch == 'A' || ch == 'B';
++        s.slide = ch == 'S' || ch == 'B';
++    }
++    return p;
++}
++} // namespace
++
++const std::vector<Scale>& scales()
++{
++    static const std::vector<Scale> all = {
++        { "Minor", { 0, 2, 3, 5, 7, 8, 10 } },
++        { "Phrygian", { 0, 1, 3, 5, 7, 8, 10 } },
++        { "Harmonic minor", { 0, 2, 3, 5, 7, 8, 11 } },
++        { "Dorian", { 0, 2, 3, 5, 7, 9, 10 } },
++        { "Minor pentatonic", { 0, 3, 5, 7, 10 } },
++        { "Major", { 0, 2, 4, 5, 7, 9, 11 } },
++        { "Chromatic", { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } },
++    };
++    return all;
++}
++
++const std::vector<Phrase>& phrases()
++{
++    static const std::vector<Phrase> all = [] {
++        std::vector<Phrase> v;
++        for (const auto& c : bassContours)
++            for (const auto& r : bassRhythms)
++                v.push_back (make (r, c, "Bass"));
++        for (const auto& c : melodyContours)
++            for (const auto& r : melodyRhythms)
++                v.push_back (make (r, c, "Melody"));
++        return v;
++    }();
++    return all;
++}
++
++std::vector<int> indicesOf (const std::string& category)
++{
++    std::vector<int> out;
++    const auto& all = phrases();
++    for (int i = 0; i < (int) all.size(); ++i)
++        if (all[(std::size_t) i].category == category)
++            out.push_back (i);
++    return out;
++}
++
++int keyOf (const Step& s, const Scale& scale, int root, int base) noexcept
++{
++    const auto n = (int) scale.intervals.size();
++    if (n == 0)
++        return std::clamp (base + root, 0, 127);
++    const auto octave = (int) std::floor ((double) s.degree / n);
++    const auto index = s.degree - octave * n;
++    return std::clamp (base + root + 12 * (octave + s.octave) + scale.intervals[(std::size_t) index], 0, 127);
++}
++
++std::vector<Note> notesOf (const Phrase& p, const Scale& scale, int root, int base, int channel)
++{
++    std::vector<Note> out;
++    for (int i = 0; i < steps; ++i)
++    {
++        const auto& s = p.step[(std::size_t) i];
++        if (! s.on)
++            continue;
++        Note n;
++        n.start = (std::int64_t) i * ticksPerStep;
++        n.length = s.slide ? ticksPerStep * 3 / 2 : ticksPerStep / 2;
++        n.channel = channel;
++        n.key = keyOf (s, scale, root, base);
++        n.velocity = s.accent ? 1.0f : 0.72f;
++        out.push_back (n);
++    }
++    return out;
++}
++
++Phrase phraseFromNotes (const std::vector<Note>& notes, int channel, const Scale& scale, int root, int base)
++{
++    Phrase p;
++    p.name = "Edited";
++    p.category = "Melody";
++    const auto n = (int) scale.intervals.size();
++    for (const auto& note : notes)
++    {
++        if (note.channel != channel || note.start < 0 || note.start % ticksPerStep != 0)
++            continue;
++        const auto i = (int) (note.start / ticksPerStep);
++        if (i >= steps)
++            continue;
++        auto& s = p.step[(std::size_t) i];
++        s.on = true;
++        s.accent = note.velocity >= 0.9f;
++        s.slide = note.length > ticksPerStep;
++        const auto semis = note.key - base - root;
++        const auto octave = (int) std::floor (semis / 12.0);
++        const auto within = semis - octave * 12;
++        int index = 0;
++        for (int k = 0; k < n; ++k)
++            if (scale.intervals[(std::size_t) k] <= within)
++                index = k;
++        s.degree = octave * n + index;
++    }
++    return p;
++}
++} // namespace lynx::tekkpat
+diff --git a/src/core/TekkPatterns.h b/src/core/TekkPatterns.h
+new file mode 100644
+index 0000000..b558efc
+--- /dev/null
++++ b/src/core/TekkPatterns.h
+@@ -0,0 +1,54 @@
++#pragma once
++
++// LYNX Tekk patterns (LYNX for iOS, 2026-12): ready-made 16-step basslines and melodies for the Live mode (ui/LiveMode.h)
++// and the Tekk / Techno synths. A pattern is written in scale degrees, so it plays in any key and scale; the Live mode
++// edits it step by step and writes it into the project as notes (one bar of 16 sixteenths).
++
++#include <array>
++#include <string>
++#include <vector>
++
++#include "core/Song.h"
++
++namespace lynx::tekkpat
++{
++constexpr int steps = 16;
++
++struct Step
++{
++    bool on = false;
++    int degree = 0;  // scale degree from the root (7 = an octave up in a 7-note scale; may be negative)
++    int octave = 0;  // whole octaves on top (-2..2)
++    bool accent = false;
++    bool slide = false; // the note lasts into the next one (a mono / legato synth glides to it)
++    bool operator== (const Step&) const = default;
++};
++
++struct Phrase
++{
++    std::string name;
++    std::string category; // "Bass" or "Melody"
++    std::array<Step, steps> step {};
++    bool operator== (const Phrase&) const = default;
++};
++
++struct Scale
++{
++    const char* name;
++    std::vector<int> intervals; // semitones from the root
++};
++
++const std::vector<Scale>& scales();
++const std::vector<Phrase>& phrases(); // basslines first, then melodies
++std::vector<int> indicesOf (const std::string& category);
++
++// the MIDI key of a step (`base`: the root's key without transposition, e.g. 36 for a C2 bass, `root` 0..11)
++int keyOf (const Step& s, const Scale& scale, int root, int base) noexcept;
++
++// the notes of a phrase on `channel`, one bar (16 sixteenths) from tick 0
++std::vector<Note> notesOf (const Phrase& p, const Scale& scale, int root, int base, int channel);
++
++// a phrase made from notes of `channel` in the first bar (the Live mode reopened on a pattern it wrote); the degrees
++// are found in the scale (a key outside it takes the scale note below)
++Phrase phraseFromNotes (const std::vector<Note>& notes, int channel, const Scale& scale, int root, int base);
++} // namespace lynx::tekkpat
 diff --git a/src/core/TekkSynths.cpp b/src/core/TekkSynths.cpp
 new file mode 100644
 index 0000000..c019215
@@ -4096,10 +4347,10 @@ index a353b62..bb222f2 100644
      explicit RemoteControl (std::unique_ptr<Impl>);
 diff --git a/src/platform/IosSupport.cpp b/src/platform/IosSupport.cpp
 new file mode 100644
-index 0000000..eee9d4e
+index 0000000..6ecccba
 --- /dev/null
 +++ b/src/platform/IosSupport.cpp
-@@ -0,0 +1,604 @@
+@@ -0,0 +1,608 @@
 +#include "platform/IosSupport.h"
 +#include "platform/IosTrackpad.h"
 +#include "ui/TouchInput.h"
@@ -4107,6 +4358,7 @@ index 0000000..eee9d4e
 +#include "ui/Updater.h"
 +#include "ui/WindowOwner.h"
 +#include "ui/Workspace.h"
++#include "ui/LiveMode.h"
 +
 +#include <juce_gui_basics/juce_gui_basics.h>
 +
@@ -4613,6 +4865,8 @@ index 0000000..eee9d4e
 +    ui::touchmode::asked() = true;
 +    mcp::start();
 +    juce::Timer::callAfterDelay (4000, [] { offerUpdate(); });
++    if (std::getenv ("LYNX_OPEN_LIVE") != nullptr) // (the Simulator check: its screenshot shows the Live mode)
++        juce::Timer::callAfterDelay (8000, [] { lynx::livemode::toggle(); });
 +
 +    static Pointer pointer;
 +    // twice a second, while no button is down: every window and panel back on the screen whole (its title bar, its
@@ -4637,6 +4891,7 @@ index 0000000..eee9d4e
 +    h.magnify = [] (float x, float y, float f) { pointer.magnify ({ x, y }, f); };
 +    h.threeTap = [] { closeFrontWindow(); };
 +    h.threeSwipe = [] (int direction) { switchWindow (direction); };
++    h.fourTap = [] { lynx::livemode::toggle(); };
 +    trackpad::install (window->getPeer()->getNativeHandle(), std::move (h));
 +}
 +} // namespace
@@ -4743,10 +4998,10 @@ index 0000000..523e558
 +} // namespace lynx::ios
 diff --git a/src/platform/IosTrackpad.h b/src/platform/IosTrackpad.h
 new file mode 100644
-index 0000000..6d72cd6
+index 0000000..63be0b2
 --- /dev/null
 +++ b/src/platform/IosTrackpad.h
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,50 @@
 +#pragma once
 +
 +// LYNX for iOS: the touch screen works as a trackpad. A mouse pointer is drawn above LYNX's windows and the finger
@@ -4761,6 +5016,7 @@ index 0000000..6d72cd6
 +//   three-finger tap             close the window in front (a plugin, a dialog, a panel)
 +//   three fingers left / right   the next / previous window to the front
 +//   three fingers held (0.6 s)   switches to direct touch and back (kept after a restart)
++//   four-finger tap              the Live mode (a Tekk synth as a groovebox) on / off
 +//
 +// Direct touch: the finger is the pointer. Touch a knob, a fader or a plugin's control and drag it; a tap clicks where
 +// it touches. Two fingers still scroll / zoom / right click where they are, three fingers still close / switch windows.
@@ -4789,6 +5045,8 @@ index 0000000..6d72cd6
 +    // three fingers: a tap (close the front window) and a swipe (+1 right, -1 left: switch windows)
 +    std::function<void()> threeTap;
 +    std::function<void (int direction)> threeSwipe;
++    // four fingers tapped: the Live mode on / off
++    std::function<void()> fourTap;
 +};
 +
 +// shows the pointer and takes the touches of the screen of the window whose native view is `uiView` (a UIView*)
@@ -4796,10 +5054,10 @@ index 0000000..6d72cd6
 +} // namespace lynx::ios::trackpad
 diff --git a/src/platform/IosTrackpad.mm b/src/platform/IosTrackpad.mm
 new file mode 100644
-index 0000000..e782686
+index 0000000..e808c37
 --- /dev/null
 +++ b/src/platform/IosTrackpad.mm
-@@ -0,0 +1,566 @@
+@@ -0,0 +1,571 @@
 +#include "platform/IosTrackpad.h"
 +
 +#import <UIKit/UIKit.h>
@@ -4895,6 +5153,7 @@ index 0000000..e782686
 +@property (nonatomic) CGFloat twoStartDistance;
 +@property (nonatomic) CGFloat twoMoved;
 +@property (nonatomic) int twoLock; // 0 undecided, 1 scroll, 2 pinch
++@property (nonatomic) NSUInteger maxFingers; // the most fingers down at once in this three-finger touch
 +@property (nonatomic) CGPoint threeStart;
 +@property (nonatomic) CGPoint threeLast;
 +@property (nonatomic, strong) UIImpactFeedbackGenerator* haptic;
@@ -5046,6 +5305,7 @@ index 0000000..e782686
 +
 +    if (self.active.count >= 3 && self.mode != Mode::dragging && self.mode != Mode::held)
 +    {
++        self.maxFingers = std::max (self.maxFingers, (NSUInteger) self.active.count);
 +        if (self.mode == Mode::direct || self.mode == Mode::twoFinger)
 +        {
 +            self.pressToken++;
@@ -5055,6 +5315,7 @@ index 0000000..e782686
 +        {
 +            self.holdToken++;
 +            self.mode = Mode::threeFinger;
++            self.maxFingers = self.active.count;
 +            self.beganAt = event.timestamp;
 +            self.threeStart = self.threeLast = [self threeCentre];
 +        }
@@ -5239,7 +5500,9 @@ index 0000000..e782686
 +                else if (std::hypot (dx, dy) < 30.0 && duration < 0.5)
 +                {
 +                    [self.haptic impactOccurred];
-+                    if (handler().threeTap)
++                    if (self.maxFingers >= 4 && handler().fourTap)
++                        handler().fourTap();
++                    else if (handler().threeTap)
 +                        handler().threeTap();
 +                }
 +            }
@@ -6014,18 +6277,51 @@ index 2a4d3a7..dd2a020 100644
      return "?";
  }
 diff --git a/src/ui/ChannelSettings.cpp b/src/ui/ChannelSettings.cpp
-index 4754f92..27df335 100644
+index 4754f92..42de4cf 100644
 --- a/src/ui/ChannelSettings.cpp
 +++ b/src/ui/ChannelSettings.cpp
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,8 @@
  #include "ui/ModRing.h"
  #include "ui/DemoMode.h" // round 190pl
  #include "ui/WindowOwner.h"
 +#include "core/TechnoSynths.h"
++#include "ui/LiveMode.h"
  #include "core/NoteNames.h"
  #include "ui/ChannelSettings.h"
  #include "core/EditorScale.h"
-@@ -7573,6 +7574,7 @@ bool isModelKind (InstrumentKind kind) noexcept
+@@ -543,6 +545,14 @@ public:
+         static const ChannelDef none;
+         const auto* found = ref.get (engine);
+         const auto& def = found != nullptr ? *found : none;
++        if (technosynth::isTechnoSynth (def.instrument) && ref.index >= 0) // (LYNX for iOS: the synth as a groovebox)
++        {
++            liveButton.setButtonText ("LIVE");
++            liveButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xffff6a1a));
++            liveButton.setColour (juce::TextButton::textColourOffId, juce::Colours::black);
++            liveButton.onClick = [this] { livemode::open (engine, ref.index); };
++            addAndMakeVisible (liveButton);
++        }
+         sakura = def.instrument == InstrumentKind::sakura;
+         boobass = def.instrument == InstrumentKind::boobass;
+         drumsynth = def.instrument == InstrumentKind::drumsynth;
+@@ -2514,6 +2524,8 @@ public:
+     {
+         if (sampleButton.isVisible())
+             sampleButton.setBounds (getWidth() - 128, 4, 120, 24);
++        if (liveButton.isVisible())
++            liveButton.setBounds (getWidth() - 128, 6, 120, 32);
+         if (layout != nullptr)
+         {
+             resizeLayout();
+@@ -3184,6 +3196,7 @@ private:
+     int page = 0; // the layout's page shown (pageTabs items switch it; round 168n)
+     const plugui::LayoutItem* xyItem = nullptr; // the pad being dragged
+     juce::TextButton sampleButton; // (a Granulizer node: round 165c)
++    juce::TextButton liveButton; // (LYNX for iOS: opens the Live mode of a Tekk / Techno synth)
+     std::unique_ptr<juce::FileChooser> chooser;
+ };
+ 
+@@ -7573,6 +7586,7 @@ bool isModelKind (InstrumentKind kind) noexcept
             || kind == InstrumentKind::granulizer || kind == InstrumentKind::drumaxx
             || kind == InstrumentKind::slayer || kind == InstrumentKind::fruitydance || kind == InstrumentKind::sytrus || kind == InstrumentKind::pocketSuperSaw
             || kind == InstrumentKind::braid // (round 190ko: Braid's parameters as a knob list, Meld's units)
@@ -6033,7 +6329,7 @@ index 4754f92..27df335 100644
             || lynxdrums::isDrum (kind); // (round 190sy: LYNX's Kick, Snare, Clap and Hat)
  }
  
-@@ -8233,6 +8235,31 @@ bool hasChannelSettings (InstrumentKind kind) noexcept
+@@ -8233,6 +8247,31 @@ bool hasChannelSettings (InstrumentKind kind) noexcept
          case InstrumentKind::helix:
          case InstrumentKind::braid:
          case InstrumentKind::lynxModel:
@@ -6065,11 +6361,1045 @@ index 4754f92..27df335 100644
          case InstrumentKind::kick: // (round 190sy: their editor)
          case InstrumentKind::snare:
          case InstrumentKind::clap:
+diff --git a/src/ui/LiveMode.cpp b/src/ui/LiveMode.cpp
+new file mode 100644
+index 0000000..1cacb21
+--- /dev/null
++++ b/src/ui/LiveMode.cpp
+@@ -0,0 +1,972 @@
++#include "ui/LiveMode.h"
++
++#include <juce_gui_basics/juce_gui_basics.h>
++
++#include <algorithm>
++#include <cmath>
++#include <map>
++#include <memory>
++
++#include "core/LynxBanks.h"
++#include "core/ModelParams.h"
++#include "core/RackOps.h"
++#include "core/Song.h"
++#include "core/TechnoSynths.h"
++#include "core/TekkPatterns.h"
++#include "core/TekkSynths.h"
++#include "engine/AudioEngine.h"
++#include "ui/WindowOwner.h"
++
++namespace lynx::livemode
++{
++namespace
++{
++// ---- colours of the groovebox -------------------------------------------------------------------------------------
++const juce::Colour panel { 0xff17181c }, plate { 0xff23252b }, plateHi { 0xff2f323a }, lineCol { 0xff3a3e47 };
++const juce::Colour text { 0xffeceef2 }, dim { 0xff9aa0aa }, hot { 0xffff6a1a }, hotDim { 0xff6b3416 }, red { 0xffe5383b };
++const juce::Colour accentCol { 0xffffc23a }, slideCol { 0xff3ac3ff };
++
++juce::Font font (float size, bool bold = false)
++{
++    return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
++}
++
++std::vector<InstrumentKind> synthKinds()
++{
++    std::vector<InstrumentKind> k { InstrumentKind::acidLine, InstrumentKind::raveStab, InstrumentKind::subPulse,
++                                    InstrumentKind::reeseBass, InstrumentKind::velvetPoly };
++    for (auto t : tekk::kinds())
++        k.push_back (t);
++    return k;
++}
++
++const char* const noteNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
++
++juce::String keyName (int key) { return juce::String (noteNames[((key % 12) + 12) % 12]) + juce::String (key / 12 - 1); }
++
++// the knobs the first page shows, by name (the first of each list that the synth has)
++const std::vector<std::vector<const char*>>& macroNames()
++{
++    static const std::vector<std::vector<const char*>> m = {
++        { "Cutoff", "Low-pass" }, { "Resonance" }, { "Filter env", "Env mod", "Env amount", "Pitch drop" }, { "Decay" },
++        { "Character", "Chord", "Detune", "Click" }, { "Drive" }, { "Glide", "Slide time" }, { "Volume" },
++    };
++    return m;
++}
++
++// what the Live mode remembers of a channel while LYNX runs
++struct State
++{
++    tekkpat::Phrase phrase;
++    int phraseIndex = 0;
++    bool bassCategory = true;
++    int scale = 0, root = 9; // A minor
++    int base = 36;           // the root's key (C2 = 36 for basses, C4 = 60 for melodies)
++    int preset = 0;
++};
++std::map<int, State>& states()
++{
++    static std::map<int, State> s;
++    return s;
++}
++
++std::string livePatternName (int channel) { return "LIVE " + std::to_string (channel + 1); }
++
++class LivePanel;
++
++// ---- a big knob ---------------------------------------------------------------------------------------------------
++struct KnobSpot
++{
++    juce::Rectangle<int> area;
++    int param = -1; // the engine parameter's index (−1: none on this page)
++};
++
++// ---- the panel ------------------------------------------------------------------------------------------------------
++class LivePanel final : public juce::Component, private juce::Timer
++{
++public:
++    LivePanel (AudioEngine& e, int c) : engine (e), channel (c)
++    {
++        setOpaque (true);
++        auto& st = states();
++        if (st.find (channel) == st.end())
++        {
++            State s;
++            const auto& song = engine.getSong();
++            const auto name = livePatternName (channel);
++            bool found = false;
++            for (const auto& p : song.patterns)
++                if (p.name == name)
++                {
++                    const std::vector<Note> notes (p.notes.begin(), p.notes.end());
++                    s.phrase = tekkpat::phraseFromNotes (notes, channel, tekkpat::scales()[0], s.root, s.base);
++                    found = true;
++                }
++            if (! found)
++            {
++                s.phraseIndex = 0;
++                s.phrase = tekkpat::phrases()[0];
++            }
++            st[channel] = s;
++        }
++        startTimerHz (30);
++    }
++
++    State& state() { return states()[channel]; }
++    const State& state() const { return states()[channel]; }
++
++    // -- song access ---------------------------------------------------------------------------------------------------
++    const ChannelDef* def() const
++    {
++        const auto& s = engine.getSong();
++        return channel >= 0 && channel < (int) s.channels.size() ? &s.channels[(std::size_t) channel] : nullptr;
++    }
++    InstrumentKind kind() const
++    {
++        const auto* d = def();
++        return d != nullptr ? d->instrument : InstrumentKind::acidLine;
++    }
++    const std::vector<EngineParam>& params() const { return technosynth::params (kind()); }
++
++    void editChannel (std::function<void (ChannelDef&)> change)
++    {
++        const auto c = channel;
++        engine.editSong ([c, change = std::move (change)] (Song& s) {
++            if (c >= 0 && c < (int) s.channels.size())
++                change (s.channels[(std::size_t) c]);
++        });
++    }
++
++    void setSynth (InstrumentKind k)
++    {
++        editChannel ([k] (ChannelDef& c) {
++            c.instrument = k;
++            c.pluginState.clear();
++            c.modelParams.clear();
++            const auto& bank = banks::bankOf (k);
++            if (! bank.empty())
++                bank.front().apply (c);
++            c.name = technosynth::name (k);
++        });
++        state().preset = 0;
++    }
++
++    void setPreset (int index)
++    {
++        const auto& bank = banks::bankOf (kind());
++        if (bank.empty())
++            return;
++        index = (index % (int) bank.size() + (int) bank.size()) % (int) bank.size();
++        state().preset = index;
++        if (const auto* d = def())
++            if (const auto changed = banks::withPreset (*d, index))
++                editChannel ([c = *changed] (ChannelDef& target) { target = c; });
++    }
++
++    // the sequence into the project: the notes of this channel in the pattern "LIVE n", which plays in Pattern mode
++    void writeSequence()
++    {
++        const auto& s = state();
++        const auto& scale = tekkpat::scales()[(std::size_t) std::clamp (s.scale, 0, (int) tekkpat::scales().size() - 1)];
++        auto notes = tekkpat::notesOf (s.phrase, scale, s.root, s.base, channel);
++        const auto c = channel;
++        const auto name = livePatternName (channel);
++        engine.editSong ([c, name, notes] (Song& song) {
++            int index = -1;
++            for (int i = 0; i < (int) song.patterns.size(); ++i)
++                if (song.patterns[(std::size_t) i].name == name)
++                    index = i;
++            if (index < 0)
++            {
++                Pattern p;
++                p.name = name;
++                song.patterns.push_back (std::move (p));
++                index = (int) song.patterns.size() - 1;
++            }
++            auto& p = song.patterns[(std::size_t) index];
++            std::vector<Note> keep;
++            for (const auto& n : std::as_const (p.notes))
++                if (n.channel != c)
++                    keep.push_back (n);
++            keep.insert (keep.end(), notes.begin(), notes.end());
++            p.notes = std::move (keep);
++            p.sortNotes();
++            p.lengthTicks = (std::int64_t) tekkpat::steps * ticksPerStep;
++            song.currentPattern = index;
++            song.mode = PlayMode::pattern;
++        });
++    }
++
++    int livePattern() const
++    {
++        const auto& song = engine.getSong();
++        const auto name = livePatternName (channel);
++        for (int i = 0; i < (int) song.patterns.size(); ++i)
++            if (song.patterns[(std::size_t) i].name == name)
++                return i;
++        return -1;
++    }
++
++    int playingStep() const
++    {
++        const auto& t = engine.getTransport();
++        if (! t.playing.load() || t.songMode.load() || engine.getSong().currentPattern != livePattern())
++            return -1;
++        const auto ticks = t.positionTicks.load();
++        return ticks < 0.0 ? -1 : (int) std::floor (ticks / ticksPerStep) % tekkpat::steps;
++    }
++
++    // -- layout ----------------------------------------------------------------------------------------------------------
++    void resized() override
++    {
++        auto r = getLocalBounds().reduced (6);
++        // the safe area of a phone with a notch: keep the controls out of it
++        if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
++        {
++            const auto safe = d->safeAreaInsets;
++            r = r.withTrimmedLeft ((int) safe.getLeft()).withTrimmedRight ((int) safe.getRight());
++        }
++        const auto h = r.getHeight();
++        top = r.removeFromTop (std::max (40, h / 9));
++        r.removeFromTop (4);
++        modeColumn = r.removeFromLeft (std::max (58, r.getWidth() / 14));
++        r.removeFromLeft (4);
++        stepsArea = r.removeFromTop (h * 27 / 100);
++        r.removeFromTop (4);
++        knobsArea = r.removeFromTop (h * 27 / 100);
++        r.removeFromTop (4);
++        padsArea = r;
++        layoutTop();
++    }
++
++    void layoutTop()
++    {
++        auto t = top;
++        const auto w = t.getWidth();
++        closeBox = t.removeFromLeft (t.getHeight());
++        t.removeFromLeft (6);
++        synthBox = t.removeFromLeft (w * 20 / 100);
++        t.removeFromLeft (6);
++        presetBox = t.removeFromLeft (w * 20 / 100);
++        t.removeFromLeft (6);
++        patternBox = t.removeFromLeft (w * 22 / 100);
++        t.removeFromLeft (6);
++        playBox = t.removeFromRight (t.getHeight() * 2);
++        t.removeFromRight (6);
++        tempoBox = t.removeFromRight (w * 12 / 100);
++        t.removeFromRight (6);
++        rootBox = t.removeFromLeft (t.getWidth() * 2 / 5);
++        t.removeFromLeft (4);
++        scaleBox = t;
++    }
++
++    // -- drawing -------------------------------------------------------------------------------------------------------
++    void paint (juce::Graphics& g) override
++    {
++        g.fillAll (panel);
++        paintTop (g);
++        paintModes (g);
++        paintSteps (g);
++        paintKnobs (g);
++        paintPads (g);
++    }
++
++    static void box (juce::Graphics& g, juce::Rectangle<int> r, juce::Colour fill, float radius = 6.0f)
++    {
++        g.setColour (fill);
++        g.fillRoundedRectangle (r.toFloat(), radius);
++        g.setColour (lineCol);
++        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), radius, 1.0f);
++    }
++
++    // a ◀ value ▶ selector: the arrows are its outer thirds
++    static void selector (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& label, const juce::String& value)
++    {
++        box (g, r, plate);
++        const auto arrowW = std::min (r.getHeight(), r.getWidth() / 5);
++        g.setColour (hot);
++        g.setFont (font ((float) r.getHeight() * 0.42f, true));
++        g.drawText (juce::CharPointer_UTF8 ("\xe2\x97\x80"), r.withWidth (arrowW), juce::Justification::centred);
++        g.drawText (juce::CharPointer_UTF8 ("\xe2\x96\xb6"), r.withTrimmedLeft (r.getWidth() - arrowW), juce::Justification::centred);
++        auto mid = r.reduced (arrowW, 2);
++        g.setColour (dim);
++        g.setFont (font ((float) r.getHeight() * 0.26f));
++        g.drawText (label, mid.removeFromTop (mid.getHeight() * 2 / 5), juce::Justification::centred);
++        g.setColour (text);
++        g.setFont (font ((float) r.getHeight() * 0.36f, true));
++        g.drawFittedText (value, mid, juce::Justification::centred, 1, 0.7f);
++    }
++
++    void paintTop (juce::Graphics& g)
++    {
++        box (g, closeBox, plate);
++        g.setColour (text);
++        const auto x = closeBox.toFloat().reduced ((float) closeBox.getHeight() * 0.3f);
++        g.drawLine ({ x.getTopLeft(), x.getBottomRight() }, 2.5f);
++        g.drawLine ({ x.getBottomLeft(), x.getTopRight() }, 2.5f);
++
++        const auto k = kind();
++        selector (g, synthBox, "SYNTH", technosynth::name (k));
++        const auto& bank = banks::bankOf (k);
++        const auto preset = std::clamp (state().preset, 0, std::max (0, (int) bank.size() - 1));
++        selector (g, presetBox, "PRESET " + juce::String (preset + 1) + "/" + juce::String ((int) bank.size()),
++                  bank.empty() ? juce::String ("-") : juce::String (bank[(std::size_t) preset].name));
++        const auto& s = state();
++        const auto list = tekkpat::indicesOf (s.bassCategory ? "Bass" : "Melody");
++        const auto at = std::find (list.begin(), list.end(), s.phraseIndex);
++        selector (g, patternBox,
++                  juce::String (s.bassCategory ? "BASSLINE " : "MELODY ") + juce::String (at != list.end() ? (int) (at - list.begin()) + 1 : 0) + "/"
++                      + juce::String ((int) list.size()),
++                  s.phrase.name);
++        const auto& scale = tekkpat::scales()[(std::size_t) s.scale];
++        selector (g, rootBox, "KEY", noteNames[s.root]);
++        selector (g, scaleBox, "SCALE", scale.name);
++        selector (g, tempoBox, "BPM", juce::String (engine.getSong().bpm, 0));
++
++        const bool playing = engine.getTransport().playing.load();
++        box (g, playBox, playing ? hot : plate);
++        g.setColour (playing ? panel : hot);
++        auto p = playBox.toFloat().withSizeKeepingCentre ((float) playBox.getHeight() * 0.4f, (float) playBox.getHeight() * 0.4f);
++        if (playing)
++            g.fillRect (p);
++        else
++        {
++            juce::Path tri;
++            tri.addTriangle (p.getX(), p.getY(), p.getX(), p.getBottom(), p.getRight(), p.getCentreY());
++            g.fillPath (tri);
++        }
++    }
++
++    enum class EditMode { note, accent, slide, octave };
++    static constexpr int modeCount = 8; // NOTE ACC SLIDE OCT | RAND CLEAR BASS/MEL LOAD
++
++    juce::Rectangle<int> modeButton (int i) const
++    {
++        const auto h = modeColumn.getHeight() / modeCount;
++        return modeColumn.withY (modeColumn.getY() + i * h).withHeight (h).reduced (0, 2);
++    }
++
++    void paintModes (juce::Graphics& g)
++    {
++        const char* names[] = { "NOTE", "ACCENT", "SLIDE", "OCT", "RANDOM", "CLEAR", state().bassCategory ? "BASS" : "MELODY", "OCT +/-" };
++        for (int i = 0; i < modeCount; ++i)
++        {
++            const auto r = modeButton (i);
++            const bool on = i < 4 && (int) mode == i;
++            box (g, r, on ? hot : plate, 4.0f);
++            g.setColour (on ? panel : (i == 6 ? accentCol : text));
++            g.setFont (font ((float) std::min (r.getHeight() * 0.42f, r.getWidth() * 0.2f), true));
++            g.drawFittedText (names[i], r.reduced (2), juce::Justification::centred, 1, 0.6f);
++        }
++    }
++
++    juce::Rectangle<int> stepCell (int i) const
++    {
++        const auto w = stepsArea.getWidth() / tekkpat::steps;
++        return stepsArea.withX (stepsArea.getX() + i * w).withWidth (w).reduced (2, 0);
++    }
++
++    void paintSteps (juce::Graphics& g)
++    {
++        const auto& s = state();
++        const auto& scale = tekkpat::scales()[(std::size_t) s.scale];
++        const auto now = playingStep();
++        for (int i = 0; i < tekkpat::steps; ++i)
++        {
++            const auto r = stepCell (i);
++            const auto& st = s.phrase.step[(std::size_t) i];
++            const auto beatStart = i % 4 == 0;
++            box (g, r, st.on ? (i == now ? hot.brighter (0.3f) : hot) : (i == now ? plateHi.brighter (0.2f) : (beatStart ? plateHi : plate)), 5.0f);
++            if (st.on)
++            {
++                const auto key = tekkpat::keyOf (st, scale, s.root, s.base);
++                g.setColour (panel);
++                g.setFont (font ((float) std::min (r.getWidth() * 0.34f, r.getHeight() * 0.22f), true));
++                g.drawFittedText (keyName (key), r.withTrimmedTop (r.getHeight() / 3).withHeight (r.getHeight() / 3), juce::Justification::centred, 1, 0.5f);
++                // the pitch as a bar: higher degree, higher bar
++                const auto level = std::clamp ((st.degree + 7 * st.octave + 7) / 21.0f, 0.0f, 1.0f);
++                g.setColour (panel.withAlpha (0.35f));
++                g.fillRect (r.reduced (4).withTrimmedTop ((int) (r.getHeight() * (1.0f - level))).withHeight (3));
++            }
++            if (st.accent)
++            {
++                g.setColour (accentCol);
++                g.fillEllipse (r.toFloat().removeFromTop (14.0f).withSizeKeepingCentre (8.0f, 8.0f).translated (0.0f, 4.0f));
++            }
++            if (st.slide)
++            {
++                g.setColour (slideCol);
++                g.fillRect (r.withTop (r.getBottom() - 6).withTrimmedLeft (r.getWidth() / 2).expanded (2, 0));
++            }
++            if (st.octave != 0)
++            {
++                g.setColour (st.on ? panel : dim);
++                g.setFont (font (11.0f, true));
++                g.drawText (st.octave > 0 ? "+" + juce::String (st.octave) : juce::String (st.octave), r.reduced (3).removeFromBottom (14),
++                            juce::Justification::centredLeft);
++            }
++            g.setColour (dim);
++            g.setFont (font (10.0f));
++            g.drawText (juce::String (i + 1), r.reduced (3).removeFromTop (12), juce::Justification::topLeft);
++        }
++    }
++
++    std::vector<int> pageParams() const
++    {
++        const auto& list = params();
++        std::vector<int> out;
++        if (page == 0)
++        {
++            for (const auto& names : macroNames())
++            {
++                int found = -1;
++                for (const auto* n : names)
++                    for (const auto& p : list)
++                        if (found < 0 && p.name == n && std::find (out.begin(), out.end(), p.index) == out.end())
++                            found = p.index;
++                if (found >= 0)
++                    out.push_back (found);
++            }
++            return out;
++        }
++        for (int i = (page - 1) * 8; i < std::min ((int) list.size(), page * 8); ++i)
++            out.push_back (list[(std::size_t) i].index);
++        return out;
++    }
++    int pageCount() const { return 1 + ((int) params().size() + 7) / 8; }
++
++    juce::Rectangle<int> pageBox() const { return knobsArea.withWidth (std::max (54, knobsArea.getWidth() / 12)); }
++
++    juce::Rectangle<int> knobBox (int i) const
++    {
++        auto r = knobsArea.withTrimmedLeft (pageBox().getWidth() + 6);
++        const auto w = r.getWidth() / 8;
++        return r.withX (r.getX() + i * w).withWidth (w).reduced (2, 0);
++    }
++
++    void paintKnobs (juce::Graphics& g)
++    {
++        const auto pb = pageBox();
++        box (g, pb, plate);
++        g.setColour (hot);
++        g.setFont (font (13.0f, true));
++        g.drawFittedText ((page == 0 ? juce::String ("MAIN") : "PAGE " + juce::String (page)) + "\n" + juce::String (page + 1) + "/" + juce::String (pageCount()),
++                          pb.reduced (3), juce::Justification::centred, 3);
++        const auto* d = def();
++        const auto ids = pageParams();
++        for (int i = 0; i < 8; ++i)
++        {
++            const auto r = knobBox (i);
++            box (g, r, plate);
++            if (i >= (int) ids.size() || d == nullptr)
++                continue;
++            const auto* p = modelparams::find (d->instrument, ids[(std::size_t) i]);
++            if (p == nullptr)
++                continue;
++            const auto raw = modelparams::rawValue (*d, p->index).value_or (p->low);
++            const auto v01 = p->normalised (raw);
++            auto area = r.reduced (4);
++            g.setColour (dim);
++            g.setFont (font (std::min (12.0f, area.getHeight() * 0.16f), true));
++            g.drawFittedText (juce::String (p->name).toUpperCase(), area.removeFromTop ((int) (area.getHeight() * 0.2f)), juce::Justification::centred, 1, 0.5f);
++            const auto valueText = p->hasUnits() ? juce::String (p->unitString (p->unitOf (raw)))
++                                                 : juce::String (raw, std::abs (p->high - p->low) >= 100.0f || p->stepped ? 0 : 1);
++            auto valueArea = area.removeFromBottom ((int) (area.getHeight() * 0.22f));
++            const auto size = (float) std::min (area.getWidth(), area.getHeight());
++            const auto circle = area.toFloat().withSizeKeepingCentre (size, size).reduced (3.0f);
++            const auto start = juce::MathConstants<float>::pi * 1.25f, end = juce::MathConstants<float>::pi * 2.75f;
++            juce::Path track, fill;
++            track.addCentredArc (circle.getCentreX(), circle.getCentreY(), circle.getWidth() * 0.5f, circle.getHeight() * 0.5f, 0.0f, start, end, true);
++            fill.addCentredArc (circle.getCentreX(), circle.getCentreY(), circle.getWidth() * 0.5f, circle.getHeight() * 0.5f, 0.0f, start,
++                                start + (end - start) * v01, true);
++            g.setColour (lineCol);
++            g.strokePath (track, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
++            g.setColour (dragging == i ? hot.brighter (0.3f) : hot);
++            g.strokePath (fill, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
++            const auto angle = start + (end - start) * v01;
++            const auto c = circle.getCentre();
++            const auto rad = circle.getWidth() * 0.32f;
++            g.setColour (text);
++            g.drawLine (c.x, c.y, c.x + rad * std::sin (angle), c.y - rad * std::cos (angle), 2.5f);
++            g.setFont (font (std::min (13.0f, valueArea.getHeight() * 0.8f)));
++            g.drawFittedText (valueText, valueArea, juce::Justification::centred, 1, 0.5f);
++        }
++    }
++
++    static constexpr int padCount = 16;
++    juce::Rectangle<int> padBox (int i) const
++    {
++        const auto w = padsArea.getWidth() / 8, h = padsArea.getHeight() / 2;
++        const auto row = 1 - i / 8, col = i % 8; // (low notes in the bottom row)
++        return { padsArea.getX() + col * w, padsArea.getY() + row * h, w, h };
++    }
++    int padKey (int i) const
++    {
++        const auto& s = state();
++        tekkpat::Step st;
++        st.degree = i;
++        return tekkpat::keyOf (st, tekkpat::scales()[(std::size_t) s.scale], s.root, s.base);
++    }
++
++    void paintPads (juce::Graphics& g)
++    {
++        for (int i = 0; i < padCount; ++i)
++        {
++            const auto r = padBox (i).reduced (3);
++            const bool down = heldPad == i;
++            const auto key = padKey (i);
++            const bool rootPad = ((key - state().root) % 12 + 12) % 12 == 0;
++            box (g, r, down ? hot : (rootPad ? hotDim : plate), 8.0f);
++            g.setColour (down ? panel : text);
++            g.setFont (font (std::min (16.0f, r.getHeight() * 0.3f), true));
++            g.drawText (keyName (key), r, juce::Justification::centred);
++        }
++    }
++
++    // -- touch ---------------------------------------------------------------------------------------------------------
++    void mouseDown (const juce::MouseEvent& e) override
++    {
++        const auto p = e.getPosition();
++        dragging = -1;
++        dragStepIndex = -1;
++        if (closeBox.contains (p))
++        {
++            close();
++            return;
++        }
++        if (playBox.contains (p))
++        {
++            if (engine.getTransport().playing.load())
++                engine.stop();
++            else
++            {
++                writeSequence();
++                engine.play();
++            }
++            repaint();
++            return;
++        }
++        if (const auto dir = arrowOf (synthBox, p); dir != 0)
++        {
++            const auto list = synthKinds();
++            auto at = (int) (std::find (list.begin(), list.end(), kind()) - list.begin());
++            at = at >= (int) list.size() ? 0 : (at + dir + (int) list.size()) % (int) list.size();
++            setSynth (list[(std::size_t) at]);
++            page = 0;
++            repaint();
++            return;
++        }
++        if (const auto dir = arrowOf (presetBox, p); dir != 0)
++        {
++            setPreset (state().preset + dir);
++            repaint();
++            return;
++        }
++        if (const auto dir = arrowOf (patternBox, p); dir != 0)
++        {
++            stepPhrase (dir);
++            return;
++        }
++        if (const auto dir = arrowOf (rootBox, p); dir != 0)
++        {
++            auto& s = state();
++            s.root = (s.root + dir + 12) % 12;
++            writeSequence();
++            repaint();
++            return;
++        }
++        if (const auto dir = arrowOf (scaleBox, p); dir != 0)
++        {
++            auto& s = state();
++            const auto n = (int) tekkpat::scales().size();
++            s.scale = (s.scale + dir + n) % n;
++            writeSequence();
++            repaint();
++            return;
++        }
++        if (tempoBox.contains (p))
++        {
++            const auto dir = p.x < tempoBox.getCentreX() ? -1.0 : 1.0;
++            engine.editSong ([dir] (Song& s) { s.bpm = std::clamp (std::round (s.bpm) + dir, 40.0, 300.0); });
++            tempoDragY = p.y;
++            tempoDrag = true;
++            repaint();
++            return;
++        }
++        for (int i = 0; i < modeCount; ++i)
++            if (modeButton (i).contains (p))
++            {
++                modeButtonPressed (i);
++                return;
++            }
++        for (int i = 0; i < tekkpat::steps; ++i)
++            if (stepCell (i).contains (p))
++            {
++                stepPressed (i, p);
++                return;
++            }
++        if (pageBox().contains (p))
++        {
++            page = (page + 1) % pageCount();
++            repaint();
++            return;
++        }
++        for (int i = 0; i < 8; ++i)
++            if (knobBox (i).contains (p))
++            {
++                const auto ids = pageParams();
++                if (i < (int) ids.size())
++                {
++                    dragging = i;
++                    dragParam = ids[(std::size_t) i];
++                    if (const auto* d = def())
++                        if (const auto* prm = modelparams::find (d->instrument, dragParam))
++                            dragStart01 = prm->normalised (modelparams::rawValue (*d, dragParam).value_or (prm->low));
++                    dragStartY = p.y;
++                }
++                repaint();
++                return;
++            }
++        for (int i = 0; i < padCount; ++i)
++            if (padBox (i).contains (p))
++            {
++                padDown (i);
++                return;
++            }
++    }
++
++    void mouseDrag (const juce::MouseEvent& e) override
++    {
++        const auto p = e.getPosition();
++        if (dragging >= 0)
++        {
++            const auto* d = def();
++            const auto* prm = d != nullptr ? modelparams::find (d->instrument, dragParam) : nullptr;
++            if (prm == nullptr)
++                return;
++            const auto range = std::max (120.0f, (float) knobsArea.getHeight() * 1.6f);
++            const auto v01 = std::clamp (dragStart01 + (float) (dragStartY - p.y) / range, 0.0f, 1.0f);
++            const auto raw = prm->hasUnits() ? prm->rawOfUnit ((int) std::lround (v01 * (prm->unitHigh - prm->unitLow)) + prm->unitLow) : prm->raw (v01);
++            const auto index = dragParam;
++            editChannel ([index, raw] (ChannelDef& c) { modelparams::setRawValue (c, index, raw); });
++            repaint (knobsArea);
++            return;
++        }
++        if (dragStepIndex >= 0 && mode == EditMode::note)
++        {
++            // drag up / down on a step: its pitch, one scale degree per 14 points
++            auto& st = state().phrase.step[(std::size_t) dragStepIndex];
++            const auto degree = std::clamp (dragStepDegree + (dragStepY - p.y) / 14, -7, 14);
++            if (degree != st.degree)
++            {
++                st.degree = degree;
++                st.on = true;
++                dragStepMoved = true;
++                writeSequence();
++                preview (tekkpat::keyOf (st, tekkpat::scales()[(std::size_t) state().scale], state().root, state().base));
++                repaint (stepsArea);
++            }
++            return;
++        }
++        if (tempoDrag && std::abs (p.y - tempoDragY) >= 6)
++        {
++            const auto delta = (tempoDragY - p.y) / 6;
++            tempoDragY = p.y;
++            engine.editSong ([delta] (Song& s) { s.bpm = std::clamp (std::round (s.bpm) + delta, 40.0, 300.0); });
++            repaint (top);
++            return;
++        }
++        if (heldPad >= 0)
++        {
++            int over = -1;
++            for (int i = 0; i < padCount; ++i)
++                if (padBox (i).contains (p))
++                    over = i;
++            if (over != heldPad && over >= 0)
++            {
++                padUp();
++                padDown (over);
++            }
++        }
++    }
++
++    void mouseUp (const juce::MouseEvent&) override
++    {
++        if (dragStepIndex >= 0 && mode == EditMode::note && ! dragStepMoved)
++        {
++            // a tap on a step: on / off
++            auto& st = state().phrase.step[(std::size_t) dragStepIndex];
++            st.on = ! st.on;
++            writeSequence();
++            if (st.on)
++                preview (tekkpat::keyOf (st, tekkpat::scales()[(std::size_t) state().scale], state().root, state().base));
++        }
++        stopPreview();
++        dragging = -1;
++        dragStepIndex = -1;
++        tempoDrag = false;
++        padUp();
++        repaint();
++    }
++
++    int arrowOf (juce::Rectangle<int> r, juce::Point<int> p) const
++    {
++        if (! r.contains (p))
++            return 0;
++        return p.x < r.getCentreX() ? -1 : 1;
++    }
++
++    void stepPhrase (int dir)
++    {
++        auto& s = state();
++        const auto list = tekkpat::indicesOf (s.bassCategory ? "Bass" : "Melody");
++        if (list.empty())
++            return;
++        auto at = (int) (std::find (list.begin(), list.end(), s.phraseIndex) - list.begin());
++        at = at >= (int) list.size() ? 0 : (at + dir + (int) list.size()) % (int) list.size();
++        s.phraseIndex = list[(std::size_t) at];
++        s.phrase = tekkpat::phrases()[(std::size_t) s.phraseIndex];
++        writeSequence();
++        repaint();
++    }
++
++    void modeButtonPressed (int i)
++    {
++        auto& s = state();
++        switch (i)
++        {
++            case 0: mode = EditMode::note; break;
++            case 1: mode = EditMode::accent; break;
++            case 2: mode = EditMode::slide; break;
++            case 3: mode = EditMode::octave; break;
++            case 4: // RANDOM: a new line from the steps' rhythm and the scale
++            {
++                juce::Random r;
++                for (auto& st : s.phrase.step)
++                {
++                    st.on = r.nextFloat() < (s.bassCategory ? 0.6f : 0.5f);
++                    st.degree = s.bassCategory ? (r.nextFloat() < 0.6f ? 0 : r.nextInt ({ -2, 5 })) : r.nextInt ({ 0, 8 });
++                    st.accent = r.nextFloat() < 0.25f;
++                    st.slide = r.nextFloat() < 0.15f;
++                    st.octave = 0;
++                }
++                s.phrase.name = "Random";
++                writeSequence();
++                break;
++            }
++            case 5:
++                for (auto& st : s.phrase.step)
++                    st = {};
++                s.phrase.name = "Empty";
++                writeSequence();
++                break;
++            case 6: // BASS / MELODY: the other library (and the register that goes with it)
++                s.bassCategory = ! s.bassCategory;
++                s.base = s.bassCategory ? 36 : 60;
++                s.phraseIndex = s.bassCategory ? tekkpat::indicesOf ("Bass").front() : tekkpat::indicesOf ("Melody").front();
++                s.phrase = tekkpat::phrases()[(std::size_t) s.phraseIndex];
++                writeSequence();
++                break;
++            case 7: // OCT +/-: the whole line an octave up (up to C6), then back down to C1
++                s.base = s.base >= 72 ? 24 : s.base + 12;
++                writeSequence();
++                break;
++            default: break;
++        }
++        repaint();
++    }
++
++    void stepPressed (int i, juce::Point<int> p)
++    {
++        auto& st = state().phrase.step[(std::size_t) i];
++        switch (mode)
++        {
++            case EditMode::note:
++                dragStepIndex = i;
++                dragStepY = p.y;
++                dragStepDegree = st.degree;
++                dragStepMoved = false;
++                return; // (decided on release: a tap toggles, a drag changes the pitch)
++            case EditMode::accent: st.accent = ! st.accent; st.on = true; break;
++            case EditMode::slide: st.slide = ! st.slide; st.on = true; break;
++            case EditMode::octave: st.octave = st.octave >= 1 ? -1 : st.octave + 1; st.on = true; break;
++        }
++        writeSequence();
++        repaint (stepsArea);
++    }
++
++    void preview (int key)
++    {
++        stopPreview();
++        previewKey = key;
++        if (! engine.getTransport().playing.load())
++            engine.sendLiveNote (channel, key, 0.8f, true);
++        else
++            previewKey = -1; // (while it plays the sequence is heard: no extra note)
++    }
++    void stopPreview()
++    {
++        if (previewKey >= 0)
++            engine.sendLiveNote (channel, previewKey, 0.0f, false);
++        previewKey = -1;
++    }
++
++    void padDown (int i)
++    {
++        heldPad = i;
++        heldKey = padKey (i);
++        engine.sendLiveNote (channel, heldKey, 0.85f, true, true);
++        repaint (padsArea);
++    }
++    void padUp()
++    {
++        if (heldPad < 0)
++            return;
++        engine.sendLiveNote (channel, heldKey, 0.0f, false, true);
++        heldPad = -1;
++        heldKey = -1;
++        repaint (padsArea);
++    }
++
++    void timerCallback() override
++    {
++        const auto step = playingStep();
++        const auto stamp = engine.getSongStamp();
++        if (step != lastStep || stamp != lastStamp)
++        {
++            lastStep = step;
++            lastStamp = stamp;
++            repaint();
++        }
++    }
++
++    void close();
++
++    AudioEngine& engine;
++    int channel;
++    EditMode mode = EditMode::note;
++    int page = 0;
++    juce::Rectangle<int> top, modeColumn, stepsArea, knobsArea, padsArea;
++    juce::Rectangle<int> closeBox, synthBox, presetBox, patternBox, rootBox, scaleBox, tempoBox, playBox;
++    int dragging = -1, dragParam = -1, dragStartY = 0;
++    float dragStart01 = 0.0f;
++    int dragStepIndex = -1, dragStepY = 0, dragStepDegree = 0;
++    bool dragStepMoved = false;
++    bool tempoDrag = false;
++    int tempoDragY = 0;
++    int heldPad = -1, heldKey = -1, previewKey = -1;
++    int lastStep = -2;
++    std::uint64_t lastStamp = 0;
++};
++
++// ---- the window -----------------------------------------------------------------------------------------------------
++class LiveWindow final : public juce::DocumentWindow
++{
++public:
++    LiveWindow (AudioEngine& engine, int channel)
++        : juce::DocumentWindow ("LYNX Live", panel, 0, true)
++    {
++        setUsingNativeTitleBar (false);
++        setTitleBarHeight (0);
++        setResizable (false, false);
++        setContentOwned (new LivePanel (engine, channel), false);
++        const auto& displays = juce::Desktop::getInstance().getDisplays();
++        const auto* d = displays.getPrimaryDisplay();
++        setBounds (d != nullptr ? d->totalArea : juce::Rectangle<int> (0, 0, 1000, 500));
++        setAlwaysOnTop (true);
++        setVisible (true);
++        toFront (true);
++    }
++    void closeButtonPressed() override;
++};
++
++std::unique_ptr<LiveWindow>& window()
++{
++    static std::unique_ptr<LiveWindow> w;
++    return w;
++}
++
++void LiveWindow::closeButtonPressed()
++{
++    // (deleted after the call that pressed it has returned)
++    juce::MessageManager::callAsync ([] { window().reset(); });
++    setVisible (false);
++}
++
++void LivePanel::close()
++{
++    stopPreview();
++    padUp();
++    if (auto* w = dynamic_cast<LiveWindow*> (getTopLevelComponent()))
++        w->closeButtonPressed();
++}
++} // namespace
++
++void open (AudioEngine& engine, int channel)
++{
++    const auto& song = engine.getSong();
++    if (channel < 0 || channel >= (int) song.channels.size())
++        return openForSelection (engine);
++    if (! technosynth::isTechnoSynth (song.channels[(std::size_t) channel].instrument))
++    {
++        // (a channel of another instrument is left as it is: a new Tekk channel instead)
++        auto c = banks::defaultChannel (InstrumentKind::acidLine, technosynth::name (InstrumentKind::acidLine));
++        if (! c)
++            return;
++        int index = -1;
++        engine.editSong ([&] (Song& s) { index = addChannelRouted (s, *c, 0); });
++        channel = index;
++    }
++    window().reset();
++    window() = std::make_unique<LiveWindow> (engine, channel);
++}
++
++void openForSelection (AudioEngine& engine)
++{
++    const auto& song = engine.getSong();
++    auto channel = engine.getSelectedChannel();
++    if (channel < 0 || channel >= (int) song.channels.size() || ! technosynth::isTechnoSynth (song.channels[(std::size_t) channel].instrument))
++    {
++        channel = -1;
++        for (int i = 0; i < (int) song.channels.size() && channel < 0; ++i)
++            if (technosynth::isTechnoSynth (song.channels[(std::size_t) i].instrument))
++                channel = i;
++    }
++    if (channel < 0)
++    {
++        auto c = banks::defaultChannel (InstrumentKind::acidLine, technosynth::name (InstrumentKind::acidLine));
++        if (! c)
++            return;
++        engine.editSong ([&] (Song& s) { channel = addChannelRouted (s, *c, 0); });
++    }
++    window().reset();
++    window() = std::make_unique<LiveWindow> (engine, channel);
++}
++
++bool isOpen() { return window() != nullptr && window()->isVisible(); }
++
++namespace
++{
++AudioEngine*& registered()
++{
++    static AudioEngine* e = nullptr;
++    return e;
++}
++} // namespace
++
++void setEngine (AudioEngine* engine) { registered() = engine; }
++
++void toggle()
++{
++    if (isOpen())
++        close();
++    else if (registered() != nullptr)
++        openForSelection (*registered());
++}
++
++void close()
++{
++    if (window() != nullptr)
++        window()->closeButtonPressed();
++}
++} // namespace lynx::livemode
+diff --git a/src/ui/LiveMode.h b/src/ui/LiveMode.h
+new file mode 100644
+index 0000000..44a00e3
+--- /dev/null
++++ b/src/ui/LiveMode.h
+@@ -0,0 +1,28 @@
++#pragma once
++
++// LYNX Live mode (LYNX for iOS, 2026-12): one LYNX Tekk / Techno synth fills the screen as a groovebox for playing
++// live with the fingers: synth and preset browser, a 16-step sequencer with ready-made basslines and melodies
++// (core/TekkPatterns.h) in any key and scale, big knobs for every parameter of the synth, 16 pads in the scale, tempo
++// and play / stop. What is made goes into the project at once: the sequence is the pattern "LIVE <channel>" (looped in
++// Pattern mode), the knobs and presets are the channel's own sound, so the Playlist, the Piano roll and the Mixer
++// see it as any other pattern and channel. Close with the X (or a three-finger tap).
++
++namespace lynx
++{
++class AudioEngine;
++
++namespace livemode
++{
++// opens (or brings to the front) the Live mode for the Channel Rack channel; a channel that holds no Tekk / Techno
++// synth is given the first one
++void open (AudioEngine& engine, int channel);
++// opens it for the selected channel (a new Tekk channel when none holds a Tekk / Techno synth)
++void openForSelection (AudioEngine& engine);
++bool isOpen();
++void close();
++// the engine the four-finger tap opens the Live mode with (nullptr: none, at shutdown)
++void setEngine (AudioEngine* engine);
++// four fingers tapped: the Live mode opens for the selected channel, or closes
++void toggle();
++} // namespace livemode
++} // namespace lynx
 diff --git a/src/ui/MainComponent.cpp b/src/ui/MainComponent.cpp
-index 3d9fe94..2731e3d 100644
+index 3d9fe94..712f0ef 100644
 --- a/src/ui/MainComponent.cpp
 +++ b/src/ui/MainComponent.cpp
-@@ -9599,14 +9599,20 @@ void MainComponent::timerCallback()
+@@ -1,3 +1,4 @@
++#include "ui/LiveMode.h"
+ #include "ui/AutoLookEditor.h"
+ #include "core/StartupGuard.h" // round 190vu (issue #433): the safe start
+ #include "ui/FlMods.h"
+@@ -264,6 +265,7 @@ MainComponent::MainComponent (AudioEngine& e, bool restoreUserSettings)
+       mixer (e),
+       browser (e)
+ {
++    livemode::setEngine (&engine); // (LYNX for iOS: the four-finger tap opens the Live mode)
+     keyMap.setFlFileKeys (layoutStyle == layoutstyle::Style::pattern); // round 190rs (D-4): the Pattern layout's FL Ctrl+N from the start
+     if (ui::keytext::liveMap() == nullptr) // issue #393 (round 190uv): the texts naming an action's key read the main window's map
+         ui::keytext::setKeyMap (&keyMap);   // (a check's second MainComponent leaves the app's own in place)
+@@ -1455,6 +1457,8 @@ MainComponent::MainComponent (AudioEngine& e, bool restoreUserSettings)
+ 
+ MainComponent::~MainComponent()
+ {
++    livemode::close();
++    livemode::setEngine (nullptr);
+     if (const auto job = pendingSave) // (round 190sp: the project being written reaches the disk before the window goes)
+         job->written.wait (-1);
+     if (ui::keytext::liveMap() == &keyMap)
+@@ -9599,14 +9603,20 @@ void MainComponent::timerCallback()
  {
      const auto remoteHistoryError = engine.getRemoteHistoryError();
      const auto showRemote = (remoteui::enabled() || remoteui::active() || remoteHistoryError.isNotEmpty()) && ! demo::active(); // (round 190np: --demo hides it)
