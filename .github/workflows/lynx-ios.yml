@@ -201,6 +201,7 @@ jobs:
           if [[ -f out/screen.png ]] && gh release view lynx-ios-latest > /dev/null 2>&1; then
             cp out/screen.png out/simulator-screen.png
             gh release upload lynx-ios-latest out/simulator-screen.png --clobber
+            for f in out/live-*.png; do [[ -f "$f" ]] && cp "$f" "out/simulator-$(basename "$f")" && gh release upload lynx-ios-latest "out/simulator-$(basename "$f")" --clobber; done || true
           fi
 
       - name: Upload Simulator results
