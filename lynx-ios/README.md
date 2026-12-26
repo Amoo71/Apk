@@ -20,16 +20,32 @@ deren Name ein Wort enthält, das mit dem Dateinamen beginnt (die Endung zählt 
 Standardmäßig liegt dort `Alle.txt`: damit sind **alle** eingebauten Plugins sichtbar. Wer nur eine Auswahl will,
 löscht `Alle.txt` und legt Dateien wie oben an. Änderungen gelten beim nächsten Öffnen eines Plugin-Menüs.
 
-## Live-Modus (Groovebox im Vollbild)
+## Live-Modus (Grooveboxen im Vollbild)
 
-Mit **vier Fingern tippen** (oder im Kanal-Fenster eines Tekk-/Techno-Synths auf **LIVE**) öffnet sich der Synth im
-Vollbild: Synth und Preset wählen, 128 fertige Basslines und 96 Melodien (BASS / MELODY umschalten, mit den Pfeilen
-durchblättern), Tonart und Skala, Tempo (tippen oder ziehen) und Play/Stop. Der 16-Step-Sequencer: Step antippen
-schaltet ihn an/aus, hoch/runter ziehen ändert die Tonhöhe; ACCENT, SLIDE und OCT schalten den Bearbeitungsmodus um,
-RANDOM würfelt eine neue Linie, CLEAR leert, OCT +/- verschiebt alles eine Oktave. Die großen Regler zeigen auf der
-ersten Seite die wichtigsten Knöpfe, auf den weiteren Seiten alle (Seite antippen). Die 16 Pads spielen in der Skala.
-Alles landet sofort im Projekt: als Pattern „LIVE <Kanal>“ und als Klang des Kanals. Schließen mit X oder wieder
-vier Fingern.
+Mit **vier Fingern tippen** (oder im Kanal-Fenster eines Tekk-/Techno-Synths auf **LIVE**) wird der Bildschirm zur
+Groovebox, aufgebaut und bedient wie die Hardware, mit der man allein ganze Techno-Tracks macht. Im Live-Modus ist
+die Touch-Bedienung immer direkt (kein Mauszeiger). Mit **DEVICE** wählt man eines von acht Geräten (eigene
+Zeichnungen, ohne Herstellernamen und Logos):
+
+- *Groove Synth* und *Groove Sampler*: Display mit VALUE und TEMPO, Cursor-, MENU- und EXIT-Tasten, Transport,
+  Touchpad (Cutoff/Resonanz oder Noten), fünf Regler-Sektionen (Oscillator, Filter, Modulation, Amp/EG, Insert FX),
+  Pad-Modus-Tasten und 2 × 8 Pads. Gehäusefarbe Rot, Blau oder Graphit (im Display unter BODY).
+- *Tube Groove* und *Tube Sampler*: zwei Reglerreihen, Display mit Röhren-Glühen, 16 Part-Tasten, 16 Step-Tasten.
+- *Acid Box*: sechs Regler (Tuning, Cutoff, Resonanz, Env Mod, Decay, Accent), Tastatur über eine Oktave,
+  Down/Up, Accent, Slide, Back/Next und 16 Step-Lichter.
+- *Studio Groove*: Display, zwei Reglerreihen, acht Spuren mit Pegel, Auswahl und Mute, 16 Pads.
+- *Grid Tracks*: acht Makro-Regler, Part-Tasten links, 4 × 8 Pad-Raster (oben Steps, unten Noten).
+- *Trig Station*: OLED-Display, acht Encoder auf den Seiten SRC / FLTR / AMP / LFO, 16 Trig-Tasten.
+
+Alle Geräte spielen dieselben **16 Parts gleichzeitig** (je ein Kanal: Tekk Drum, Tekk- oder Techno-Synth). Beim
+ersten Öffnen läuft sofort ein Groove aus Kick, Clap, Hi-Hats, Bass und Melodie. Pad-Modi: Trigger (Part wählen),
+Sequencer (Step an/aus, hoch/runter ziehen = Tonhöhe), Keyboard (Skala, mit Rec ins laufende Pattern), Chord,
+Pattern Set (128 Basslines, 96 Melodien, 48 Drum-Rhythmen), Part Mute, Part Erase, dazu Random, Accent, Slide.
+Das Gerät kann mitten im Track gewechselt werden. Alles landet sofort im Projekt: als Pattern „LIVE“ und als Klang
+der Kanäle. Schließen mit EXIT oder wieder vier Fingern.
+
+**Tekk Drum**: eigene Drum-Maschine für die Drum-Parts mit 13 Stimmen (Kick, Rumble Kick, Snare, Clap, Closed/Open
+Hat, Rim, Tom, Ride, Crash, Perc, Cowbell, Zap) und 42 Kits.
 
 ## LYNX Tekk Synths (20 eigene Groovebox-Synths)
 
