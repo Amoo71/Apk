@@ -6363,10 +6363,10 @@ index 4754f92..42de4cf 100644
          case InstrumentKind::clap:
 diff --git a/src/ui/LiveMode.cpp b/src/ui/LiveMode.cpp
 new file mode 100644
-index 0000000..1cacb21
+index 0000000..e8121b3
 --- /dev/null
 +++ b/src/ui/LiveMode.cpp
-@@ -0,0 +1,972 @@
+@@ -0,0 +1,977 @@
 +#include "ui/LiveMode.h"
 +
 +#include <juce_gui_basics/juce_gui_basics.h>
@@ -6614,17 +6614,17 @@ index 0000000..1cacb21
 +        const auto w = t.getWidth();
 +        closeBox = t.removeFromLeft (t.getHeight());
 +        t.removeFromLeft (6);
-+        synthBox = t.removeFromLeft (w * 20 / 100);
++        synthBox = t.removeFromLeft (w * 16 / 100);
 +        t.removeFromLeft (6);
-+        presetBox = t.removeFromLeft (w * 20 / 100);
++        presetBox = t.removeFromLeft (w * 17 / 100);
 +        t.removeFromLeft (6);
-+        patternBox = t.removeFromLeft (w * 22 / 100);
++        patternBox = t.removeFromLeft (w * 20 / 100);
 +        t.removeFromLeft (6);
 +        playBox = t.removeFromRight (t.getHeight() * 2);
 +        t.removeFromRight (6);
-+        tempoBox = t.removeFromRight (w * 12 / 100);
++        tempoBox = t.removeFromRight (w * 10 / 100);
 +        t.removeFromRight (6);
-+        rootBox = t.removeFromLeft (t.getWidth() * 2 / 5);
++        rootBox = t.removeFromLeft (t.getWidth() * 3 / 8);
 +        t.removeFromLeft (4);
 +        scaleBox = t;
 +    }
@@ -6653,10 +6653,15 @@ index 0000000..1cacb21
 +    {
 +        box (g, r, plate);
 +        const auto arrowW = std::min (r.getHeight(), r.getWidth() / 5);
++        // (drawn triangles: iOS draws the arrow characters as colour emoji)
 +        g.setColour (hot);
-+        g.setFont (font ((float) r.getHeight() * 0.42f, true));
-+        g.drawText (juce::CharPointer_UTF8 ("\xe2\x97\x80"), r.withWidth (arrowW), juce::Justification::centred);
-+        g.drawText (juce::CharPointer_UTF8 ("\xe2\x96\xb6"), r.withTrimmedLeft (r.getWidth() - arrowW), juce::Justification::centred);
++        const auto size = std::min ((float) arrowW * 0.45f, (float) r.getHeight() * 0.3f);
++        const auto cy = (float) r.getCentreY();
++        const auto lx = (float) r.getX() + (float) arrowW * 0.5f, rx = (float) r.getRight() - (float) arrowW * 0.5f;
++        juce::Path arrows;
++        arrows.addTriangle (lx + size * 0.5f, cy - size * 0.6f, lx + size * 0.5f, cy + size * 0.6f, lx - size * 0.5f, cy);
++        arrows.addTriangle (rx - size * 0.5f, cy - size * 0.6f, rx - size * 0.5f, cy + size * 0.6f, rx + size * 0.5f, cy);
++        g.fillPath (arrows);
 +        auto mid = r.reduced (arrowW, 2);
 +        g.setColour (dim);
 +        g.setFont (font ((float) r.getHeight() * 0.26f));
