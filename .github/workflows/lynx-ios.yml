@@ -219,7 +219,7 @@ jobs:
   # alternating between arm64 and Intel Macs. A job that did run, a newer commit or a cancel by hand is left alone.
   retry:
     needs: ipa
-    if: ${{ always() && needs.ipa.result == 'cancelled' }}
+    if: ${{ always() && (needs.ipa.result == 'cancelled' || needs.ipa.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
